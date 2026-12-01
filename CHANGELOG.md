@@ -5,6 +5,9 @@
 ### New
 - The stove's external request input (the contact a room thermostat or an interlock is wired to) is published as `external_request` in the API and over MQTT (`openfirenet/sensors/external_request`), with a Home Assistant discovery entity. (#163)
 
+### Fixes
+- `flash.sh`: flashing over USB failed with esptool 4 (the version of Ubuntu 24.04 and Linux Mint 22) with "invalid choice: 'default-reset'". It now works with esptool 4 and 5. (#163)
+
 ## v5.2.0 (2026-11-26)
 
 ### New
