@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- `flash.sh`: flashing over USB failed with esptool 4 (the version of Ubuntu 24.04 and Linux Mint 22) with "invalid choice: 'default-reset'". It now works with esptool 4 and 5. (#163)
+
 ## v5.2.0 (2026-11-26)
 
 ### New
