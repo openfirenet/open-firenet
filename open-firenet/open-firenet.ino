@@ -394,6 +394,10 @@ static String jsonStoveSections() {
   float fTempF = (float)fTemp;
   float bTempF = (float)bTemp;
 
+  // External request input of the stove (inputExternalRequest): the contact a room thermostat or an interlock is wired
+  // to (issue #163). Shown as the stove reports it; null when the stove does not send it (firmware 2.25).
+  const char* extReqS = sensorKnown(m, "externalRequest") ? (sensorValue(m, "externalRequest", 0) ? "true" : "false") : "null";
+
   char roomTempS[16] = "null";
   if (roomSensor) snprintf(roomTempS, sizeof roomTempS, "%.1f", rTempF);
 
@@ -429,7 +433,8 @@ static String jsonStoveSections() {
       "\"auger_speed_rpm\":%ld,"
       "\"power_actual_percent\":%ld,"
       "\"air_flaps_percent\":%s,"
-      "\"air_flaps_target_percent\":%s"
+      "\"air_flaps_target_percent\":%s,"
+      "\"external_request\":%s"
     "},"
     "\"controls\":{"
       "\"on\":%s,"
@@ -458,7 +463,7 @@ static String jsonStoveSections() {
     errMask, errSub, warnCode,
     modelS, modelNameS, brandS, mbVerS, buildS,
     roomTempS, roomSensor ? "true" : "false", fTempF, bTempF, pTotalS, pHoursS, logMinS, logHoursS, sCountS, idFan, auger, powerNow,
-    airFlapsS, airFlapsTgtS,
+    airFlapsS, airFlapsTgtS, extReqS,
     (curOn == 1) ? "true" : "false",
     modeName, curMode, rTargetF, curStage,
     (htActive == 1) ? "true" : "false", sbTempF,
