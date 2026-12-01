@@ -126,9 +126,16 @@ else
 
   # Flash (bootloader + partition table + app only — NVS at 0x9000 is untouched)
   echo "[2/2] Flashing via serial → $PORT ..."
-  esptool --chip esp32s3 --port "$PORT" --baud 460800 \
-    --before default-reset --after hard-reset \
-    write-flash --flash-mode dio --flash-freq 80m --flash-size 4MB \
+  # esptool 5 is "esptool", esptool 4 from pip is "esptool.py". The underscore spellings below are accepted by both
+  # (esptool 4, as shipped by Ubuntu 24.04, rejects "default-reset" and "write-flash").
+  ESPTOOL=$(command -v esptool || command -v esptool.py || true)
+  if [ -z "$ESPTOOL" ]; then
+    echo "ERROR: esptool not found (pip install esptool, or your distribution's esptool package)."
+    exit 1
+  fi
+  "$ESPTOOL" --chip esp32s3 --port "$PORT" --baud 460800 \
+    --before default_reset --after hard_reset \
+    write_flash --flash_mode dio --flash_freq 80m --flash_size 4MB \
     0x0000  "$BUILD_DIR/open-firenet.ino.bootloader.bin" \
     0x8000  "$BUILD_DIR/open-firenet.ino.partitions.bin" \
     0x10000 "$BUILD_DIR/open-firenet.ino.bin"
