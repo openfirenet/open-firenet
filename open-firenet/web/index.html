@@ -884,6 +884,8 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       </div>
     </div>
 
+    <div id="extDashboardCards" style="display:contents"></div>
+
     <div class="card" data-card="runtime">
       <div class="card-tools"></div>
       <div class="card-header">
@@ -1482,6 +1484,24 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       </div>
       <div style="font-size:0.75rem;color:var(--text-dim)" id="lblTxGapHelp">Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.</div>
     </div>
+    <div class="card" style="gap:12px;display:none" id="extensionsCard">
+      <h3 id="lblExtTitle">Extensions</h3>
+      <div style="border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <b id="lblExtI2cTitle" style="font-size:0.85rem">Bus I2C partagé</b>
+          <span id="extI2cStatus" style="font-size:0.8rem;color:var(--text-dim)"></span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cSda">SDA (GPIO)</span>
+            <input class="input-text" id="extI2cSda" type="number" min="0" max="48" placeholder="-"></label>
+          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cScl">SCL (GPIO)</span>
+            <input class="input-text" id="extI2cScl" type="number" min="0" max="48" placeholder="-"></label>
+          <button type="button" class="power-btn" id="btnSaveI2c" style="padding:6px 14px;font-size:0.85rem" onclick="saveI2cPins()">Enregistrer</button>
+        </div>
+        <span id="extI2cNote" style="font-size:0.8rem;color:var(--text-dim)"></span>
+      </div>
+      <div id="extList" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div>
     <div class="card" style="gap:12px" id="logSizeCard">
       <h3 id="lblLogSizeTitle"></h3>
       <p id="lblLogSizeDesc" style="font-size:0.85rem;color:var(--text-dim);margin:0"></p>
@@ -1813,6 +1833,13 @@ const I18N = {
     logTx: "Clef → Poêle (TX)",
     txGapTitle: "Délai entre trames vers le poêle",
     txGapDefault: "Défaut (150)",
+    extTitle: "Extensions",
+    extI2cTitle: "Bus I2C partagé",
+    extI2cSda: "Broche SDA (GPIO)",
+    extI2cScl: "Broche SCL (GPIO)",
+    extSave: "Enregistrer",
+    extSaved: "Enregistré",
+    extEnabled: "Activée",
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
     logAuto: "Auto",
     logDownload: "Télécharger",
@@ -2174,6 +2201,13 @@ const I18N = {
     logTx: "Dongle → Stove (TX)",
     txGapTitle: "Delay between frames sent to the stove",
     txGapDefault: "Default (150)",
+    extTitle: "Extensions",
+    extI2cTitle: "Shared I2C bus",
+    extI2cSda: "SDA pin (GPIO)",
+    extI2cScl: "SCL pin (GPIO)",
+    extSave: "Save",
+    extSaved: "Saved",
+    extEnabled: "Enabled",
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
     logAuto: "Auto",
     logDownload: "Download",
@@ -2543,6 +2577,13 @@ const I18N = {
     "logTx": "Dongle → Stufa (TX)",
     "txGapTitle": "Intervallo tra i frame inviati alla stufa",
     "txGapDefault": "Predefinito (150)",
+    "extTitle": "Estensioni",
+    "extI2cTitle": "Bus I2C condiviso",
+    "extI2cSda": "Pin SDA (GPIO)",
+    "extI2cScl": "Pin SCL (GPIO)",
+    "extSave": "Salva",
+    "extSaved": "Salvato",
+    "extEnabled": "Attiva",
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
     "logAuto": "Auto",
     "logDownload": "Scarica",
@@ -2956,6 +2997,13 @@ const I18N = {
     logTx: "Dongle → Ofen (TX)",
     txGapTitle: "Abstand zwischen Frames zum Ofen",
     txGapDefault: "Standard (150)",
+    extTitle: "Erweiterungen",
+    extI2cTitle: "Gemeinsamer I2C-Bus",
+    extI2cSda: "SDA-Pin (GPIO)",
+    extI2cScl: "SCL-Pin (GPIO)",
+    extSave: "Speichern",
+    extSaved: "Gespeichert",
+    extEnabled: "Aktiviert",
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
     logAuto: "Auto",
     logDownload: "Herunterladen",
@@ -3317,6 +3365,13 @@ const I18N = {
     logTx: "Pincho → Estufa (TX)",
     txGapTitle: "Retraso entre tramas enviadas a la estufa",
     txGapDefault: "Por defecto (150)",
+    extTitle: "Extensiones",
+    extI2cTitle: "Bus I2C compartido",
+    extI2cSda: "Pin SDA (GPIO)",
+    extI2cScl: "Pin SCL (GPIO)",
+    extSave: "Guardar",
+    extSaved: "Guardado",
+    extEnabled: "Activada",
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
     logAuto: "Auto",
     logDownload: "Descargar",
@@ -3676,6 +3731,12 @@ function applyLang() {
   document.getElementById('lblLogAuto').textContent = t.logAuto;
   document.getElementById('lblTxGap').textContent = t.txGapTitle;
   document.getElementById('btnTxGapDefault').textContent = t.txGapDefault;
+  document.getElementById('lblExtTitle').textContent = t.extTitle;
+  document.getElementById('lblExtI2cTitle').textContent = t.extI2cTitle;
+  document.getElementById('lblExtI2cSda').textContent = t.extI2cSda;
+  document.getElementById('lblExtI2cScl').textContent = t.extI2cScl;
+  document.getElementById('btnSaveI2c').textContent = t.extSave;
+  renderExtensionsList();
   document.getElementById('lblTxGapHelp').textContent = t.txGapHelp;
   setLbl('btnLogDownload', t.logDownload);
   document.getElementById('btnLogClear').textContent = t.logClear;
@@ -6007,6 +6068,7 @@ async function tick() {
     const sInput = document.getElementById('sensorSearch');
     if (sInput && !sInput.value) renderSensors(rawS, '');
     if ((_screenCfg.board || 'none') !== 'none' && document.getElementById('bridge-screen').style.display !== 'none' && !document.querySelector('.scr-card.dragging')) renderScreenCards();
+    renderExtensionDashboard(s);
     setSensorPlaceholder();
   } catch(e) {
     setConn(t.offline, '');
@@ -6015,9 +6077,133 @@ async function tick() {
   }
 }
 
+let _extMeta = null;
+async function loadExtensions() {
+  try {
+    const r = await fetch('/api/extensions');
+    if (!r.ok) return;
+    _extMeta = await r.json();
+    const card = document.getElementById('extensionsCard');
+    if (card) card.style.display = (_extMeta.extensions && _extMeta.extensions.length > 0) ? '' : 'none';
+    const sda = document.getElementById('extI2cSda');
+    const scl = document.getElementById('extI2cScl');
+    if (sda && _extMeta.i2c) sda.value = _extMeta.i2c.sda >= 0 ? _extMeta.i2c.sda : '';
+    if (scl && _extMeta.i2c) scl.value = _extMeta.i2c.scl >= 0 ? _extMeta.i2c.scl : '';
+    const st = document.getElementById('extI2cStatus');
+    if (st && _extMeta.i2c) st.textContent = _extMeta.i2c.ready ? 'Ready' : 'Idle';
+    renderExtensionsList();
+  } catch (e) { /* ignored */ }
+}
+function renderExtensionsList() {
+  const list = document.getElementById('extList');
+  if (!list || !_extMeta || !_extMeta.extensions) return;
+  const t = I18N[curLang] || I18N.en;
+  list.innerHTML = '';
+  _extMeta.extensions.forEach(ext => {
+    const box = document.createElement('div');
+    box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px';
+    let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+      '<div><b>' + escHtml(ext.name) + '</b> <small style="color:var(--text-dim)">(' + escHtml(ext.status) + ')</small></div>' +
+      '<label class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></label></div>';
+    if (ext.config_fields && ext.config_fields.length) {
+      html += '<div style="display:flex;gap:10px;flex-wrap:wrap">';
+      ext.config_fields.forEach(cf => {
+        const fid = 'extCfg_' + ext.id + '_' + cf.key;
+        const unit = cf.unit ? ' (' + escHtml(cf.unit) + ')' : '';
+        if (cf.type === 'bool') {
+          html += '<label style="flex:1;min-width:140px;display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--text-dim)">' +
+            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(cf.label) + '</label>';
+        } else {
+          const type = (cf.type === 'int' || cf.type === 'float') ? 'number' : 'text';
+          const step = cf.type === 'float' ? '0.1' : (cf.type === 'int' ? '1' : '');
+          html += '<label style="flex:1;min-width:130px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">' +
+            '<span>' + escHtml(cf.label + unit) + '</span>' +
+            '<input class="input-text" id="' + escHtml(fid) + '" type="' + type + '"' + (step ? ' step="' + step + '"' : '') +
+            ' value="' + escHtml(cf.value) + '"></label>';
+        }
+      });
+      html += '</div>';
+    }
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">' +
+      '<span id="extNote_' + escHtml(ext.id) + '" style="font-size:0.8rem;color:var(--text-dim)"></span>' +
+      '<button type="button" class="power-btn" style="padding:6px 14px;font-size:0.85rem" onclick="saveExtension(\'' + escHtml(ext.id) + '\')">' + escHtml(t.extSave) + '</button></div>';
+    box.innerHTML = html;
+    list.appendChild(box);
+  });
+}
+async function saveI2cPins() {
+  const t = I18N[curLang] || I18N.en;
+  const note = document.getElementById('extI2cNote');
+  const sdaRaw = document.getElementById('extI2cSda').value.trim();
+  const sclRaw = document.getElementById('extI2cScl').value.trim();
+  const body = { sda: sdaRaw === '' ? -1 : parseInt(sdaRaw, 10), scl: sclRaw === '' ? -1 : parseInt(sclRaw, 10) };
+  try {
+    const r = await fetch('/api/extensions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (r.ok) {
+      if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
+      loadExtensions();
+    } else if (note) { note.textContent = j.error || 'Error'; note.style.color = '#ef4444'; }
+  } catch (e) { if (note) { note.textContent = 'Error'; note.style.color = '#ef4444'; } }
+}
+async function saveExtension(id) {
+  const t = I18N[curLang] || I18N.en;
+  const note = document.getElementById('extNote_' + id);
+  const ext = _extMeta && _extMeta.extensions ? _extMeta.extensions.find(x => x.id === id) : null;
+  if (!ext) return;
+  const body = { id, enabled: !!document.getElementById('extEn_' + id).checked };
+  (ext.config_fields || []).forEach(cf => {
+    const el = document.getElementById('extCfg_' + id + '_' + cf.key);
+    if (!el) return;
+    body[cf.key] = (cf.type === 'bool') ? (el.checked ? 'true' : 'false') : el.value;
+  });
+  try {
+    const r = await fetch('/api/extensions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (r.ok) {
+      if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
+      loadExtensions();
+    } else if (note) {
+      note.textContent = j.error || 'Error'; note.style.color = '#ef4444';
+      loadExtensions();
+    }
+  } catch (e) { if (note) { note.textContent = 'Error'; note.style.color = '#ef4444'; } }
+}
+function renderExtensionDashboard(s) {
+  const host = document.getElementById('extDashboardCards');
+  if (!host) return;
+  const exts = s.extensions || {};
+  const activeIds = Object.keys(exts).filter(id => exts[id] && exts[id].enabled && exts[id].running);
+  if (activeIds.length === 0) { host.innerHTML = ''; return; }
+  let html = '';
+  activeIds.forEach(id => {
+    const st = exts[id];
+    const meta = (_extMeta && _extMeta.extensions) ? _extMeta.extensions.find(x => x.id === id) : null;
+    const title = meta ? meta.name : id;
+    const vals = st.values || {};
+    const valMeta = meta && meta.values ? meta.values : [];
+    const lines = Object.keys(vals).map(k => {
+      const vm = valMeta.find(x => x.key === k);
+      const v = vals[k];
+      if (vm && vm.is_binary) {
+        return v ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(vm.label) + '</span>' : '';
+      }
+      const unit = vm && vm.unit ? vm.unit : '';
+      const lbl = vm ? vm.label : k;
+      const txt = v == null ? '--' : (typeof v === 'number' ? v.toFixed(1) : String(v));
+      return '<div style="font-size:0.85rem">' + escHtml(lbl) + ': <b>' + escHtml(txt) + '</b>' + (unit ? ' <span class="unit">' + escHtml(unit) + '</span>' : '') + '</div>';
+    }).filter(Boolean).join('');
+    html += '<div class="card" data-card="ext_' + escHtml(id) + '"><div class="card-tools"></div>' +
+      '<div class="card-header"><span>' + escHtml(title) + '</span></div>' +
+      '<div style="display:flex;flex-direction:column;gap:4px">' + (lines || '--') + '</div></div>';
+  });
+  host.innerHTML = html;
+}
+
 applyLang();
 try { showBridgeTab(localStorage.getItem('bridgeTab') || 'bridge-net'); } catch (e) { showBridgeTab('bridge-net'); }
 showPage(currentPage());
+loadExtensions();
 setInterval(tick, 2000);
 setInterval(fetchLogs, 1500);
 tick();

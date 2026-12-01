@@ -56,6 +56,16 @@ static String g_dispBootBoard = kDefaultBoard; // the choice the running firmwar
 #include "mqtt_client.h"   // esp-mqtt, Espressif's MQTT client shipped with the ESP32 core
 #include "esp_crt_bundle.h" // public certificate authorities, to verify a broker reached over TLS
 #include "web_ui.h"
+#include "firenet_extension_manager.h"
+
+#ifndef FIRENET_EXT_DUMMY
+#define FIRENET_EXT_DUMMY 0
+#endif
+#if FIRENET_EXT_DUMMY
+#include "firenet_dummy_extension.h"
+static firenet::DummyExtension g_dummyExt;
+#endif
+static firenet::ExtensionManager g_extMgr;
 
 
 // Types used in function signatures are declared here, ahead of every function: the Arduino builder inserts its
@@ -541,6 +551,8 @@ static String jsonState() {
   );
 
   String j = String(buf) + jsonStoveSections() + ",";
+  j += g_extMgr.jsonState().c_str();
+  j += ",";
   j += "\"wifi_mode\":\"" + String(g_isApMode ? "AP" : (firenet::ethernetEnabled ? "OFF" : "STA")) + "\",";
   j += "\"ip\":\"" + firenet::networkIP().toString() + "\",";
   j += "\"network_mode\":\"" + String(firenet::networkMode()) + "\",";
@@ -649,6 +661,63 @@ static void handleTxGap() {
            (unsigned)g_link->txGapMs(), (unsigned)firenet::DongleLink::TX_GAP_MS,
            (unsigned)firenet::DongleLink::TX_GAP_MIN_MS, (unsigned)firenet::DongleLink::TX_GAP_MAX_MS);
   web.send(200, "application/json", buf);
+}
+
+// GET/POST/PUT /api/extensions : generic extension manager and shared I2C bus config
+static void handleExtensions() {
+  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
+  if (web.method() == HTTP_GET) {
+    web.send(200, "application/json", g_extMgr.jsonExtensions().c_str());
+    return;
+  }
+
+  std::string body = web.hasArg("plain") ? web.arg("plain").c_str() : "";
+  std::vector<std::pair<std::string, std::string>> kv;
+  firenet::jsonPairs(body, kv);
+
+  bool have_i2c = false;
+  int sda = g_extMgr.i2cBus().sda();
+  int scl = g_extMgr.i2cBus().scl();
+  std::string ext_id;
+  bool have_enabled = false;
+  bool ext_enabled = false;
+  std::map<std::string, std::string> ext_cfg;
+
+  for (const auto& p : kv) {
+    if (p.first == "sda" || p.first == "i2c_sda") { sda = atoi(p.second.c_str()); have_i2c = true; }
+    else if (p.first == "scl" || p.first == "i2c_scl") { scl = atoi(p.second.c_str()); have_i2c = true; }
+    else if (p.first == "id") { ext_id = p.second; }
+    else if (p.first == "enabled") { ext_enabled = (p.second == "true" || p.second == "1"); have_enabled = true; }
+    else { ext_cfg[p.first] = p.second; }
+  }
+
+  if (have_i2c) {
+    std::string err;
+    if (!g_extMgr.configureI2CPins(sda, scl, &err)) {
+      web.send(400, "application/json", ("{\"error\":\"" + jsonEscape(String(err.c_str())) + "\"}").c_str());
+      return;
+    }
+    g_extMgr.saveToNvs(prefs);
+    if (ext_id.empty()) {
+      web.send(200, "application/json", g_extMgr.jsonExtensions().c_str());
+      return;
+    }
+  }
+
+  if (!ext_id.empty()) {
+    if (!have_enabled) ext_enabled = g_extMgr.isEnabled(ext_id);
+    std::string err;
+    if (!g_extMgr.setExtensionConfig(ext_id, ext_enabled, ext_cfg, &err)) {
+      g_extMgr.saveToNvs(prefs);
+      web.send(400, "application/json", ("{\"error\":\"" + jsonEscape(String(err.c_str())) + "\"}").c_str());
+      return;
+    }
+    g_extMgr.saveToNvs(prefs);
+    web.send(200, "application/json", g_extMgr.jsonExtensions().c_str());
+    return;
+  }
+
+  web.send(400, "application/json", "{\"error\":\"Missing i2c pins or extension id\"}");
 }
 
 // ---------------------------------------------------------------- bridge health (issue #74)
@@ -1734,12 +1803,57 @@ static void mqttDiscoveryStep() {
   std::string topic, payload;
   for (int n = 0; n < 4; n++) {
     if (!firenet::mqtt::discoveryEntity(g_mqttDiscNext, dev, g_mqttDiscRemove, topic, payload)) {
-      g_mqttDiscNext = SIZE_MAX; g_mqttDiscRemove = false;
-      return;
+      // After base entities, publish or remove discovery for registered extensions.
+      size_t extIdx = g_mqttDiscNext - firenet::mqtt::discoveryCount();
+      bool found = false;
+      size_t cursor = 0;
+      g_extMgr.forEachExtension([&](const firenet::Extension& ext, bool en) {
+        if (found) return;
+        const size_t vc = ext.valueCount();
+        if (extIdx < cursor + vc) {
+          const bool active = en && ext.isRunning() && ext.isHealthy();
+          if (active || g_mqttDiscRemove) {
+            found = firenet::mqtt::extensionDiscoveryEntity(
+              ext.id(), ext.name(), ext.values()[extIdx - cursor], dev, g_mqttDiscRemove, topic, payload);
+          } else {
+            // Skip inactive extension entities by advancing past them.
+            g_mqttDiscNext++;
+            found = true;
+            topic.clear();
+          }
+        }
+        cursor += vc;
+      });
+      if (!found) {
+        g_mqttDiscNext = SIZE_MAX; g_mqttDiscRemove = false;
+        return;
+      }
+      if (topic.empty()) continue;
     }
     std::lock_guard<std::mutex> lk(g_mqttMx);
     if (!mqttOutboxPush(topic, payload)) return;                   // tried again at the next pass
     g_mqttDiscNext++;
+  }
+}
+
+static void mqttPublishExtensionDiscovery(const firenet::Extension& ext, bool remove) {
+  uint8_t mac[6] = {}; esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  char id[32]; snprintf(id, sizeof id, "openfirenet_%02x%02x%02x", mac[3], mac[4], mac[5]);
+  firenet::mqtt::DiscoveryDevice dev;
+  dev.id = id;
+  dev.base = g_mqttBase;
+  dev.model = g_mqttDiscModel.c_str();
+  dev.make = g_mqttDiscMake.c_str();
+  dev.version = OPENFIRENET_VERSION;
+  dev.url = std::string("http://") + firenet::networkIP().toString().c_str();
+  std::string topic, payload;
+  const size_t vc = ext.valueCount();
+  const auto* vals = ext.values();
+  for (size_t i = 0; i < vc; i++) {
+    if (firenet::mqtt::extensionDiscoveryEntity(ext.id(), ext.name(), vals[i], dev, remove, topic, payload)) {
+      std::lock_guard<std::mutex> lk(g_mqttMx);
+      mqttOutboxPush(topic, payload);
+    }
   }
 }
 
@@ -1754,6 +1868,17 @@ static void mqttPublish() {
     String model = (linked && modelId >= 0) ? String(getStoveModelName(modelId, sensorValue(m, "fabNumber", 1))) : String();
     String make = getStoveBrand(sensorValue(m, "fabNumber", 1));
     if ((model != g_mqttDiscModel || make != g_mqttDiscMake) && !g_mqttDiscRemove) { g_mqttDiscModel = model; g_mqttDiscMake = make; g_mqttDiscNext = 0; }
+
+    static std::map<std::string, bool> s_lastExtAvail;
+    g_extMgr.forEachExtension([&](const firenet::Extension& ext, bool en) {
+      bool avail = en && ext.isRunning() && ext.isHealthy();
+      auto it = s_lastExtAvail.find(ext.id());
+      bool prev = (it != s_lastExtAvail.end()) ? it->second : false;
+      if (avail != prev) {
+        mqttPublishExtensionDiscovery(ext, !avail);
+        s_lastExtAvail[ext.id()] = avail;
+      }
+    });
   }
   mqttDiscoveryStep();
   char dev[160];
@@ -1764,6 +1889,7 @@ static void mqttPublish() {
   String state;
   state.reserve(g_mqttStateSize);
   state += dev; state += ","; state += jsonHealth(true);
+  state += ","; state += g_extMgr.jsonState().c_str();
   if (linked) { state += ","; state += jsonStoveSections(); state += ","; state += jsonScheduleSection(); }
   state += "}";
   if (state.length() > g_mqttStateSize) g_mqttStateSize = state.length() + 256;   // the next one fits at once
@@ -1790,6 +1916,36 @@ static void mqttPublish() {
       g_mqttSent.set(th, vh);
       return --budget > 0;
     });
+
+  // Publish generic extension values to <base>/ext/<id>/<value_key>
+  if (budget > 0) {
+    g_extMgr.forEachExtension([&](const firenet::Extension& ext, bool en) {
+      if (budget <= 0) return;
+      std::string extSec = std::string("ext/") + ext.id();
+      const size_t vc = ext.valueCount();
+      const auto* vals = ext.values();
+      for (size_t i = 0; i < vc && budget > 0; i++) {
+        const auto& v = vals[i];
+        std::string valStr;
+        if (!en || !ext.isRunning() || !ext.isHealthy() || !v.valid) {
+          valStr = "null";
+        } else if (v.is_binary) {
+          valStr = v.bool_val ? "true" : "false";
+        } else {
+          char vbuf[32];
+          snprintf(vbuf, sizeof(vbuf), "%.2f", v.num_val);
+          valStr = vbuf;
+        }
+        uint64_t th = firenet::mqtt::SentValues::topicHash(extSec, v.key);
+        uint32_t vh = firenet::mqtt::SentValues::valueHash(valStr);
+        if (g_mqttSent.same(th, vh)) continue;
+        topic = extSec + "/" + v.key;
+        if (!mqttQueue(topic, valStr.c_str(), valStr.size())) { budget = 0; break; }
+        g_mqttSent.set(th, vh);
+        budget--;
+      }
+    });
+  }
 }
 
 static void mqttLoop() {
@@ -2164,6 +2320,7 @@ void setup() {
   web.on("/api/log_size", handleLogSize);
   web.on("/api/display", handleDisplay);
   web.on("/api/ethernet", handleEthernet);
+  web.on("/api/extensions", handleExtensions);
   web.on("/api/wifi", HTTP_POST, handleWifi);
   web.on("/api/forget", HTTP_POST, handleForget);
   web.on("/api/scan", handleScan);
@@ -2194,6 +2351,14 @@ void setup() {
   web.addMiddleware(webGuard);
   web.begin();
   DBG.println("[web] démarré (avec portail captif + compatibilité open-firenet)");
+
+  g_extMgr.pinRegistry().reserveBoardDisplay(g_dispBootBoard.c_str());
+  g_extMgr.pinRegistry().reserveBoardEthernet(g_ethBoard.c_str());
+#if FIRENET_EXT_DUMMY
+  g_extMgr.registerExtension(&g_dummyExt);
+#endif
+  g_extMgr.loadFromNvs(prefs);
+  g_extMgr.begin();
 }
 
 
@@ -2351,6 +2516,8 @@ void loop() {
   // A freshly installed image stays "pending" until it has run for a while on Wi-Fi; if it never gets there, the next
   // restart brings the previous image back.
   if (!g_imageConfirmed && g_wifiUp && millis() > 30000) { g_imageConfirmed = true; esp_ota_mark_app_valid_cancel_rollback(); }
+  g_extMgr.poll();
+  if (g_extMgr.consumeNvsDirty()) g_extMgr.saveToNvs(prefs);
   web.handleClient();
   mqttLoop();
 }

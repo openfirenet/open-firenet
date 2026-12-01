@@ -72,6 +72,32 @@ paths:
               schema: { $ref: "#/components/schemas/Ethernet" }
         "400":
           description: Unknown or missing board
+  /api/extensions:
+    get:
+      tags: [Bridge]
+      summary: Modular extensions and shared I2C bus configuration
+      responses:
+        "200":
+          description: Current I2C bus status, registered extensions, configuration schema and values
+          content:
+            application/json:
+              schema: { type: object }
+    post:
+      tags: [Bridge]
+      summary: Configure shared I2C pins or an extension
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated extensions state
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid pin or extension configuration
   /api/state:
     get:
       tags: [Stove]
@@ -621,6 +647,7 @@ components:
         stove: { $ref: "#/components/schemas/Stove" }
         sensors: { $ref: "#/components/schemas/Sensors" }
         controls: { $ref: "#/components/schemas/ControlsState" }
+        extensions: { type: object, description: "Registered extensions keyed by id, each with enabled, running, healthy, status, and values" }
         wifi_mode: { type: string, enum: [STA, AP, "OFF"], description: "Wi-Fi mode: AP during setup, STA on the home Wi-Fi, OFF in Ethernet mode without the recovery hotspot" }
         network_mode: { type: string, enum: [STA, AP, ETH, "OFF"], description: "Active network interface; Ethernet takes priority over the recovery hotspot" }
         ethernet_enabled: { type: boolean, description: "Running in Ethernet mode, including while the recovery hotspot is open" }
