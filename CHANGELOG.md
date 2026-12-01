@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- Stoves with firmware 2.25 and older: the stove model, its firmware version and the counters (pellets burnt, hours of heating, ignitions, on / off cycles) are now shown, on the page, in the API, over MQTT and in Home Assistant. (#162)
+
 ## v5.2.0 (2026-11-26)
 
 ### New

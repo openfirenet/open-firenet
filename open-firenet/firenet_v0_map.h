@@ -23,6 +23,9 @@ inline bool parseInt(const std::string& s, long& out) {
 // By comparison with the other firmware versions, not proven one by one: 002 to 004 errors, 005 auger in per mille, 007 flue fan
 // measured, 019 auger current. 012 pressure switch, 013 grate contact and 032 ignition element were matched with the stove display (issue #110 photos).
 // 016, 017 and 029 are not identified yet (external request is one of 016 / 017): kept under their code.
+// Identity and counters: 034, 035, 038, 039, 041, 043, 044 and 046 read the same fields of the stove's persistent configuration, at the
+// same offsets and with the same sizes, as the getters behind the 2.27 records fabNumber, model, appVerBoard, tftVersion, pelletHours,
+// pelletsTotal, ignitionCount and onOffCycles. Values of a SUMO on 2.24 (issue #162): model 12, versions 224, counters matching its display.
 inline const char* sensorName(int code) {
   switch (code) {
     case 0: return "roomTemp";
@@ -41,6 +44,14 @@ inline const char* sensorName(int code) {
     case 28: return "subState";
     case 29: return "in029";
     case 32: return "ignition";
+    case 34: return "fabNumber";
+    case 35: return "model";
+    case 38: return "appVerBoard";
+    case 39: return "tftVersion";
+    case 41: return "pelletHours";
+    case 43: return "pelletsTotal";
+    case 44: return "ignitionCount";
+    case 46: return "onOffCycles";
   }
   return nullptr;
 }
