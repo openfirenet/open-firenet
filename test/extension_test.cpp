@@ -6,6 +6,7 @@
 #include "firenet_extension.h"
 #include "firenet_extension_manager.h"
 #include "firenet_dummy_extension.h"
+#include "pellet_extension.h"
 #include "firenet_mqtt.h"
 
 namespace {
@@ -233,6 +234,32 @@ int main() {
     assert(payload.empty());
   }
   std::cout << "Generic MQTT extension discovery checks: OK" << std::endl;
+
+  // 5. Test PelletExtension
+  {
+    firenet::ExtensionManager mgr;
+    firenet::PelletExtension pellet;
+    mgr.registerExtension(&pellet);
+    std::string err;
+    assert(mgr.configureI2CPins(2, 4, &err));
+    mgr.i2cBus().setMockProbeResult(true);
+    std::map<std::string, std::string> cfg = {
+      {"tank_height_cm", "65.0"},
+      {"min_distance_cm", "10.3"},
+      {"capacity_kg", "40.0"},
+      {"low_threshold_percent", "20.0"}
+    };
+    assert(mgr.setExtensionConfig("pellet_level", true, cfg, &err));
+    assert(pellet.isRunning());
+    mgr.poll();
+    std::string st = mgr.jsonState();
+    assert(st.find("\"pellet_level\":{\"enabled\":true") != std::string::npos);
+    assert(st.find("\"values\":{\"distance_cm\":") != std::string::npos);
+    assert(mgr.setExtensionConfig("pellet_level", false, cfg, &err));
+    assert(!pellet.isRunning());
+    assert(!mgr.i2cBus().isReady());
+  }
+  std::cout << "PelletExtension checks: OK" << std::endl;
 
   std::cout << "\nAll extension base tests PASSED!" << std::endl;
   return 0;
