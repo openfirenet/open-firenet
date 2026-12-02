@@ -104,6 +104,7 @@ int main() {
        v0map::apply(m, 39, "224", 11) && m.sensors["tftVersion"] == 224 && v0map::apply(m, 34, "1", 11) && m.sensors["fabNumber"] == 1);
     CH("counters", v0map::apply(m, 41, "2826", 11) && m.sensors["pelletHours"] == 2826 && v0map::apply(m, 43, "2885", 11) && m.sensors["pelletsTotal"] == 2885 &&
        v0map::apply(m, 44, "750", 11) && m.sensors["ignitionCount"] == 750 && v0map::apply(m, 46, "48", 11) && m.sensors["onOffCycles"] == 48);
+    CH("kg until the service", v0map::apply(m, 45, "594", 11) && m.sensors["serviceCountdown"] == 594);
     CH("settings go to the controls", v0map::apply(m, 26, "21", 10) && m.controls["roomTarget"] == 210 && v0map::apply(m, 24, "2", 10) && m.controls["mode"] == 2);
     CH("frost protection and set back", v0map::apply(m, 88, "1", 10) && m.controls["frostProtectionActive"] == 1 && v0map::apply(m, 89, "5", 10) && m.controls["frostProtectionTemp"] == 50 && v0map::apply(m, 81, "17", 10) && m.controls["setBackTemp"] == 170);
     CH("text and unknown codes are not stored", !v0map::apply(m, 901, "SUMO", 11) && !v0map::apply(m, 6, "0", 11) && m.sensors.count("in006") == 0);
