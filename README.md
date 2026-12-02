@@ -426,7 +426,8 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
     "auger_speed_rpm": 0,
     "power_actual_percent": 0,
     "air_flaps_percent": 0.0,
-    "air_flaps_target_percent": 0.0
+    "air_flaps_target_percent": 0.0,
+    "external_request": true
   },
   "controls": {
     "on": false,
@@ -457,6 +458,7 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
 ```
 
 - `room_temperature` is `null` and `room_sensor_connected` is `false` when no RIKA room sensor is connected.
+- `external_request` is the stove's external request input (the contact a room thermostat or an interlock is wired to), as the stove reports it. Over MQTT it is `openfirenet/sensors/external_request`. It is `null` on firmware 2.25, where that input is not identified yet.
 - `stove.model`, `stove.model_name`, `stove.brand`, `stove.mainboard_version` and `stove.firmware_build` are `null` until the stove has sent them (the bridge is not linked yet).
 - `usb.host_connected` is `true` once a USB host (the stove) has detected the bridge on the board's native USB port, and `usb.rx_bytes` counts the bytes received from the stove since boot. `false` / `0` usually means the stove is plugged into the wrong port of the board (UART / COM), a charge-only cable, or a stove that is off.
 - `version_frame` tells which protocol variant the stove answered: `V3` (firmware 2.29), `V28` (2.28), `V1` (2.26 / 2.27). It is `?` as long as no text version frame was acknowledged, which is the case of a stove on firmware 2.25 (it speaks numeric frames, see [PROTOCOL.md](PROTOCOL.md)).

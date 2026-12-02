@@ -199,6 +199,8 @@ static const Entity ENTITIES[] = {
    "\"state_topic\":\"~/stove/is_burning\"," OF_BOOL "\"icon\":\"mdi:fire\","},
   {"binary_sensor", "problem", "Stove Error",
    "\"state_topic\":\"~/stove/has_error\"," OF_BOOL "\"device_class\":\"problem\","},
+  {"binary_sensor", "external_request", "External Request",
+   "\"state_topic\":\"~/sensors/external_request\"," OF_BOOL "\"icon\":\"mdi:electric-switch\"," OF_DIAG},
   // Last one: it tells whether the stove is linked, so it must not depend on that link to be available.
   {"binary_sensor", "connected", "Connected",
    "\"state_topic\":\"~/device/connected\"," OF_BOOL "\"device_class\":\"connectivity\"," OF_DIAG},

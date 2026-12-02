@@ -634,13 +634,15 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 
 These codes read the same fields of the stove's stored configuration, at the same places
 and with the same sizes, as the values of the same name on firmware 2.27 (read in
-firmware). The values of a SUMO on firmware 2.24 matched its display (issue #162).
+firmware). On a SUMO on firmware 2.25 the model, the versions and the four counters matched its Info
+menu, and on a SUMO on firmware 2.24
+the user reported the same (issue #162).
 
 | Code | Value |
 |---|---|
 | `034` | `fabNumber` (make) |
 | `035` | `model` (12 on a SUMO) |
-| `038` / `039` | `appVerBoard` / `tftVersion`, versions of the mainboard and of the display (224 for 2.24) |
+| `038` / `039` | `appVerBoard` / `tftVersion`, versions of the mainboard and of the display (225 for 2.25) |
 | `041` | `pelletHours`, hours of heating with pellets |
 | `043` | `pelletsTotal`, pellets burnt, kg |
 | `044` | `ignitionCount`, ignitions |

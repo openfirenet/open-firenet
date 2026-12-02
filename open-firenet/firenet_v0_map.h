@@ -25,7 +25,7 @@ inline bool parseInt(const std::string& s, long& out) {
 // 016, 017 and 029 are not identified yet (external request is one of 016 / 017): kept under their code.
 // Identity and counters: 034, 035, 038, 039, 041, 043, 044 and 046 read the same fields of the stove's persistent configuration, at the
 // same offsets and with the same sizes, as the getters behind the 2.27 records fabNumber, model, appVerBoard, tftVersion, pelletHours,
-// pelletsTotal, ignitionCount and onOffCycles. Values of a SUMO on 2.24 (issue #162): model 12, versions 224, counters matching its display.
+// pelletsTotal, ignitionCount and onOffCycles. Seen on a SUMO on 2.25 (issue #162): model 12, versions 225, all four counters equal to its Info menu.
 inline const char* sensorName(int code) {
   switch (code) {
     case 0: return "roomTemp";
