@@ -646,9 +646,10 @@ the user reported the same (issue #162).
 | `041` | `pelletHours`, hours of heating with pellets |
 | `043` | `pelletsTotal`, pellets burnt, kg |
 | `044` | `ignitionCount`, ignitions |
+| `045` | `serviceCountdown`, kg left until the service; computed by the stove from three stored values (read in firmware, not seen on a 2.25 stove yet) |
 | `046` | `onOffCycles`, on / off cycles |
 
-The codes `036`, `037`, `040`, `042`, `045`, `047` … `064`, `082` … `087`, `090` and the
+The codes `036`, `037`, `040`, `042`, `047` … `064`, `082` … `087`, `090` and the
 texts `900` … `917` (versions, the stove clock) are read in turn and logged; their meaning
 is not mapped.
 

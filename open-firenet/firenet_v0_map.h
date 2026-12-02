@@ -26,6 +26,9 @@ inline bool parseInt(const std::string& s, long& out) {
 // Identity and counters: 034, 035, 038, 039, 041, 043, 044 and 046 read the same fields of the stove's persistent configuration, at the
 // same offsets and with the same sizes, as the getters behind the 2.27 records fabNumber, model, appVerBoard, tftVersion, pelletHours,
 // pelletsTotal, ignitionCount and onOffCycles. Seen on a SUMO on 2.25 (issue #162): model 12, versions 225, all four counters equal to its Info menu.
+// 045 is computed by the stove (read handler at 0x80035ed2): short +0xf6 minus (short +0x10 plus short +0x12 / 30), the fields that
+// are kgTillCleaning, serviceOffset and serviceMinutes in 2.27. It is the kg left until the service, serviceCountdown on the other versions
+// (a stove on 2.28 sends kgTillCleaning 1500, serviceOffset 733, serviceMinutes 0, serviceCountdown 767). Not seen on a 2.25 stove yet.
 inline const char* sensorName(int code) {
   switch (code) {
     case 0: return "roomTemp";
@@ -51,6 +54,7 @@ inline const char* sensorName(int code) {
     case 41: return "pelletHours";
     case 43: return "pelletsTotal";
     case 44: return "ignitionCount";
+    case 45: return "serviceCountdown";
     case 46: return "onOffCycles";
   }
   return nullptr;
