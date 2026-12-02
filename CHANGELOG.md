@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v5.3.0 (2026-12-02)
 
 ### New
 - The stove's external request input (the contact a room thermostat or an interlock is wired to) is published as `external_request` in the API and over MQTT (`openfirenet/sensors/external_request`), with a Home Assistant discovery entity. (#163)
