@@ -630,8 +630,27 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 | `092` | Power level of the comfort mode | 1 … 4 | read in firmware, not tried |
 | `091` | Room sensor offset | never written | read only as `0`; probably tenths of a degree, not proven |
 
-The codes `034` … `064`, `082` … `087`, `090` and the texts `900` … `917` (versions, the
-stove clock) are read in turn and logged; their meaning is not mapped.
+### Identity and counters
+
+These codes read the same fields of the stove's stored configuration, at the same places
+and with the same sizes, as the values of the same name on firmware 2.27 (read in
+firmware). On a SUMO on firmware 2.25 the model, the versions and the four counters matched its Info
+menu, and on a SUMO on firmware 2.24
+the user reported the same (issue #162).
+
+| Code | Value |
+|---|---|
+| `034` | `fabNumber` (make) |
+| `035` | `model` (12 on a SUMO) |
+| `038` / `039` | `appVerBoard` / `tftVersion`, versions of the mainboard and of the display (225 for 2.25) |
+| `041` | `pelletHours`, hours of heating with pellets |
+| `043` | `pelletsTotal`, pellets burnt, kg |
+| `044` | `ignitionCount`, ignitions |
+| `046` | `onOffCycles`, on / off cycles |
+
+The codes `036`, `037`, `040`, `042`, `045`, `047` … `064`, `082` … `087`, `090` and the
+texts `900` … `917` (versions, the stove clock) are read in turn and logged; their meaning
+is not mapped.
 
 **Start.** The start path of the stove does not look at its error word: it sets its "on"
 flag first and only then checks, and with an error it clears the flag again and goes to
