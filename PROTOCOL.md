@@ -625,7 +625,7 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 
 | Code | Meaning | Status |
 |---|---|---|
-| `000` | Room temperature, whole °C | seen |
+| `000` | Room temperature, whole °C; `1024` without room sensor (read in firmware), shown as unavailable | seen |
 | `001` | Flame temperature | seen |
 | `027` / `028` | Main state / sub state (the sub-state sequence of an ignition matches the other firmware versions) | seen |
 | `012` | Pressure switch | seen (matched with the display) |

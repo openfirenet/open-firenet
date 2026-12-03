@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- Stoves with firmware 2.25 and older without a room sensor: the room temperature was shown as 1024 °C. It is now shown as unavailable, as on the other firmware versions.
+
 ## v5.3.0 (2026-12-02)
 
 ### New
