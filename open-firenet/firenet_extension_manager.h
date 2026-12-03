@@ -4,6 +4,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include "firenet_pin_registry.h"
 #include "firenet_i2c_bus.h"
 #include "firenet_extension.h"
@@ -50,11 +54,13 @@ class ExtensionManager {
 
   bool configureI2CPins(int sda, int scl, std::string* error = nullptr) {
     std::lock_guard<std::mutex> lock(mutex_);
+    // The pins only change while no I2C extension is enabled: changing them under a running sensor would leave it on a
+    // bus that was moved or failed to start, with the memory and NVS disagreeing.
+    if (hasEnabledI2CExtensionUnlocked()) {
+      if (error) *error = "Disable the I2C extensions before changing the I2C pins";
+      return false;
+    }
     if (sda < 0 && scl < 0) {
-      if (hasEnabledI2CExtensionUnlocked()) {
-        if (error) *error = "Cannot clear I2C pins while an I2C extension is enabled";
-        return false;
-      }
       if (i2c_sda_ >= 0) pin_registry_.release(i2c_sda_);
       if (i2c_scl_ >= 0) pin_registry_.release(i2c_scl_);
       i2c_sda_ = -1;
@@ -89,10 +95,7 @@ class ExtensionManager {
 
     i2c_sda_ = sda;
     i2c_scl_ = scl;
-    // Start (or restart) the bus only if an I2C extension is currently enabled.
-    if (hasEnabledI2CExtensionUnlocked()) {
-      return i2c_bus_.begin(sda, scl);
-    }
+    // The bus is started when an I2C extension is enabled (setExtensionConfig / begin).
     return true;
   }
 
@@ -107,9 +110,16 @@ class ExtensionManager {
       return false;
     }
 
+    // Only the declared fields are kept, checked against their type and range, and merged into the current values:
+    // a request that sets one field leaves the others as they are. Nothing changes when a value is refused.
+    std::map<std::string, std::string> merged;
+    if (!mergeConfigUnlocked(ext, config, merged, error)) return false;
+
+    if (ext->isRunning()) ext->stop();   // a running extension is restarted with its new settings
     ext_enabled_[id] = enabled;
-    ext_configs_[id] = config;
+    ext_configs_[id] = merged;
     ext_last_error_.erase(id);
+    faults_.erase(id);
 
     if (enabled) {
       if (ext->i2cAddress() != 0 && !i2c_bus_.isReady()) {
@@ -126,7 +136,7 @@ class ExtensionManager {
         }
       }
       std::string begin_err;
-      if (!ext->begin(config, i2c_bus_, &begin_err)) {
+      if (!ext->begin(merged, i2c_bus_, &begin_err)) {
         if (error) *error = begin_err.empty() ? "Extension initialization failed" : begin_err;
         ext_last_error_[id] = begin_err.empty() ? "Extension initialization failed" : begin_err;
         ext_enabled_[id] = false;
@@ -146,7 +156,7 @@ class ExtensionManager {
     return true;
   }
 
-  void begin() {
+  void begin(uint32_t now_ms = 0) {
     std::lock_guard<std::mutex> lock(mutex_);
     // Only start the I2C bus when at least one I2C extension is enabled and pins are configured.
     if (hasEnabledI2CExtensionUnlocked() && i2c_sda_ >= 0 && i2c_scl_ >= 0) {
@@ -158,9 +168,8 @@ class ExtensionManager {
       if (ext_enabled_[id]) {
         std::string err;
         if (!ext->begin(ext_configs_[id], i2c_bus_, &err)) {
-          ext_enabled_[id] = false;
-          ext_last_error_[id] = err.empty() ? "Extension initialization failed" : err;
-          nvs_dirty_ = true;
+          // A sensor that is slow to power up or briefly missing: keep the user's choice and try again later.
+          setFaultUnlocked(id, err.empty() ? "Extension initialization failed" : err, now_ms);
         }
       }
     }
@@ -170,26 +179,40 @@ class ExtensionManager {
     }
   }
 
-  void poll() {
+  // Runs in loop(). A failing extension is stopped and marked as faulty, without touching the user's "enabled" choice
+  // (kept in NVS); it is started again after a delay that doubles at each failure, from 30 s up to 30 min.
+  void poll(uint32_t now_ms = 0) {
     std::lock_guard<std::mutex> lock(mutex_);
-    bool disabled_any = false;
     for (auto* ext : extensions_) {
       std::string id = ext->id();
-      if (ext_enabled_[id] && ext->isRunning()) {
+      if (!ext_enabled_[id]) continue;
+      auto it = faults_.find(id);
+      if (ext->isRunning()) {
         ext->poll();
         if (!ext->isHealthy()) {
-          // Auto-disable failing extension to protect stove operation; bridge continues unaffected.
           std::string err_status = ext->statusMessage() ? ext->statusMessage() : "unhealthy";
           ext->stop();
-          ext_enabled_[id] = false;
-          ext_last_error_[id] = err_status;
-          nvs_dirty_ = true;
-          disabled_any = true;
+          setFaultUnlocked(id, err_status, now_ms);
+        } else if (it != faults_.end() && !it->second.active && now_ms - it->second.since >= 600000u) {
+          faults_.erase(it);   // 10 minutes without a fault: the next one starts again from the shortest delay
+        }
+        continue;
+      }
+      if (it == faults_.end() || !it->second.active || (int32_t)(now_ms - it->second.retry_at) < 0) continue;
+      if (ext->i2cAddress() != 0 && !i2c_bus_.isReady()) {
+        if (i2c_sda_ < 0 || i2c_scl_ < 0 || !i2c_bus_.begin(i2c_sda_, i2c_scl_)) {
+          setFaultUnlocked(id, "Failed to initialize I2C bus", now_ms);
+          continue;
         }
       }
-    }
-    if (disabled_any && !hasEnabledI2CExtensionUnlocked()) {
-      i2c_bus_.end();
+      std::string err;
+      if (ext->begin(ext_configs_[id], i2c_bus_, &err)) {
+        it->second.active = false;   // running again; the delay is kept in case it fails again soon
+        it->second.since = now_ms;
+        ext_last_error_.erase(id);
+      } else {
+        setFaultUnlocked(id, err.empty() ? "Extension initialization failed" : err, now_ms);
+      }
     }
   }
 
@@ -230,6 +253,7 @@ class ExtensionManager {
       s += "\"enabled\":" + std::string(en ? "true" : "false");
       s += ",\"running\":" + std::string(ext->isRunning() ? "true" : "false");
       s += ",\"healthy\":" + std::string(ext->isHealthy() ? "true" : "false");
+      s += ",\"fault\":" + std::string(faultActiveUnlocked(id) ? "true" : "false");
       s += ",\"status\":\"" + jsonEscape(statusForUnlocked(ext)) + "\"";
       s += ",\"values\":{";
 
@@ -245,9 +269,7 @@ class ExtensionManager {
           } else if (v.is_binary) {
             s += v.bool_val ? "true" : "false";
           } else {
-            char buf[32];
-            snprintf(buf, sizeof(buf), "%.2f", v.num_val);
-            s += buf;
+            s += formatNumber(v.num_val);
           }
         }
       }
@@ -280,6 +302,7 @@ class ExtensionManager {
       s += ",\"enabled\":" + std::string(en ? "true" : "false");
       s += ",\"running\":" + std::string(ext->isRunning() ? "true" : "false");
       s += ",\"healthy\":" + std::string(ext->isHealthy() ? "true" : "false");
+      s += ",\"fault\":" + std::string(faultActiveUnlocked(id) ? "true" : "false");
       s += ",\"status\":\"" + jsonEscape(statusForUnlocked(ext)) + "\"";
 
       // Config fields
@@ -341,9 +364,7 @@ class ExtensionManager {
         } else if (v.is_binary) {
           s += v.bool_val ? "true" : "false";
         } else {
-          char buf[32];
-          snprintf(buf, sizeof(buf), "%.2f", v.num_val);
-          s += buf;
+          s += formatNumber(v.num_val);
         }
         s += "}";
       }
@@ -417,7 +438,87 @@ class ExtensionManager {
   }
 #endif
 
+ public:
+  // A number as JSON: null when it is not finite (NaN or infinity would make the document invalid).
+  static std::string formatNumber(float v) {
+    if (!std::isfinite(v)) return "null";
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.2f", v);
+    return buf;
+  }
+
+  static constexpr size_t MAX_STRING_SETTING = 64;
+
  private:
+  struct Fault { uint32_t retry_at; uint32_t backoff_ms; bool active; uint32_t since; };
+
+  void setFaultUnlocked(const std::string& id, const std::string& reason, uint32_t now_ms) {
+    auto it = faults_.find(id);
+    uint32_t backoff = (it == faults_.end()) ? 30000u : std::min<uint32_t>(it->second.backoff_ms * 2u, 1800000u);
+    faults_[id] = Fault{now_ms + backoff, backoff, true, now_ms};
+    ext_last_error_[id] = reason;
+  }
+
+  // Checks each incoming value against the extension's declared fields and merges it into the current settings.
+  bool mergeConfigUnlocked(const Extension* ext, const std::map<std::string, std::string>& incoming,
+                           std::map<std::string, std::string>& merged, std::string* error) const {
+    const ConfigField* fields = ext->configFields();
+    const size_t count = fields ? ext->configFieldCount() : 0;
+    auto cur = ext_configs_.find(ext->id());
+    for (size_t f = 0; f < count; ++f) {
+      std::string v = fields[f].default_val ? fields[f].default_val : "";
+      if (cur != ext_configs_.end()) {
+        auto it = cur->second.find(fields[f].key);
+        if (it != cur->second.end()) v = it->second;
+      }
+      merged[fields[f].key] = v;
+    }
+    for (const auto& kv : incoming) {
+      const ConfigField* cf = nullptr;
+      for (size_t f = 0; f < count; ++f) if (kv.first == fields[f].key) { cf = &fields[f]; break; }
+      if (!cf) { if (error) *error = "Unknown setting: " + kv.first; return false; }
+      std::string norm;
+      if (!normalizeValue(*cf, kv.second, norm)) {
+        if (error) *error = std::string("Invalid value for ") + cf->key;
+        return false;
+      }
+      merged[cf->key] = norm;
+    }
+    return true;
+  }
+
+  static bool normalizeValue(const ConfigField& cf, const std::string& in, std::string& out) {
+    switch (cf.type) {
+      case ConfigField::BOOL:
+        if (in == "true" || in == "1" || in == "on") { out = "true"; return true; }
+        if (in == "false" || in == "0" || in == "off") { out = "false"; return true; }
+        return false;
+      case ConfigField::INT: {
+        char* end = nullptr;
+        long v = std::strtol(in.c_str(), &end, 10);
+        if (in.empty() || *end != '\0' || v < cf.min_val || v > cf.max_val) return false;
+        out = std::to_string(v);
+        return true;
+      }
+      case ConfigField::FLOAT: {
+        char* end = nullptr;
+        double v = std::strtod(in.c_str(), &end);
+        if (in.empty() || *end != '\0' || !std::isfinite(v) || v < cf.min_val || v > cf.max_val) return false;
+        out = in;
+        return true;
+      }
+      default:
+        if (in.size() > MAX_STRING_SETTING) return false;
+        out = in;
+        return true;
+    }
+  }
+
+  bool faultActiveUnlocked(const std::string& id) const {
+    auto it = faults_.find(id);
+    return it != faults_.end() && it->second.active;
+  }
+
   bool hasEnabledI2CExtensionUnlocked() const {
     for (const auto* ext : extensions_) {
       if (ext->i2cAddress() == 0) continue;
@@ -457,6 +558,7 @@ class ExtensionManager {
   std::map<std::string, bool> ext_enabled_;
   std::map<std::string, std::map<std::string, std::string>> ext_configs_;
   std::map<std::string, std::string> ext_last_error_;
+  std::map<std::string, Fault> faults_;   // runtime faults, never saved: the user's choice stays in ext_enabled_
 };
 
 } // namespace firenet

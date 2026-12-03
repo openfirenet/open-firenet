@@ -7,6 +7,9 @@
 
 namespace firenet {
 
+// One setting of an extension. The key is also its NVS key: at most 15 characters, and not "id", "enabled", "sda",
+// "scl", "i2c_sda" or "i2c_scl" (those names are taken by /api/extensions). Values are checked against the type and
+// min_val..max_val before they are stored; strings are limited to 64 characters.
 struct ConfigField {
   enum Type { INT, FLOAT, BOOL, STRING };
   const char* key;
@@ -56,11 +59,13 @@ class Extension {
   virtual size_t configFieldCount() const = 0;
   virtual const ConfigField* configFields() const = 0;
 
-  // Lifecycle
+  // Lifecycle. begin(), stop() and poll() run in loop(), under ExtensionManager's lock, next to the link with the stove:
+  // they must return quickly. begin() may probe the device once; stop() must wait until the extension's own task (if
+  // any) has stopped using the bus. poll() MUST NOT block (no I2C transfers or delays): sensor reads belong in the
+  // extension's own task, and poll() copies the last result into the values and the status, which must only change
+  // there (they are read under the manager's lock, which the extension's task does not hold).
   virtual bool begin(const std::map<std::string, std::string>& config, I2CBus& bus, std::string* error_msg) = 0;
   virtual void stop() = 0;
-  // Runs in loop() under ExtensionManager's lock (also taken by the MQTT task):
-  // poll() MUST NOT block (no I2C transfers or delays); sensor reads belong in the extension's own task.
   virtual void poll() = 0;
 
   // Status & Health

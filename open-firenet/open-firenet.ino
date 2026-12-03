@@ -676,9 +676,15 @@ static void handleExtensions() {
     return;
   }
 
-  std::string body = web.hasArg("plain") ? web.arg("plain").c_str() : "";
+  if (web.method() != HTTP_POST && web.method() != HTTP_PUT) {
+    web.sendHeader("Allow", "GET, POST, PUT");
+    web.send(405, "application/json", "{\"error\":\"method_not_allowed\"}");
+    return;
+  }
+  // JSON body or form fields, as for /api/mqtt.
   std::vector<std::pair<std::string, std::string>> kv;
-  firenet::jsonPairs(body, kv);
+  firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+  for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
 
   bool have_i2c = false;
   int sda = g_extMgr.i2cBus().sda();
@@ -2363,7 +2369,7 @@ void setup() {
   g_extMgr.registerExtension(&g_dummyExt);
 #endif
   g_extMgr.loadFromNvs(prefs);
-  g_extMgr.begin();
+  g_extMgr.begin(millis());
 }
 
 
@@ -2521,7 +2527,7 @@ void loop() {
   // A freshly installed image stays "pending" until it has run for a while on Wi-Fi; if it never gets there, the next
   // restart brings the previous image back.
   if (!g_imageConfirmed && g_wifiUp && millis() > 30000) { g_imageConfirmed = true; esp_ota_mark_app_valid_cancel_rollback(); }
-  g_extMgr.poll();
+  g_extMgr.poll(millis());
   if (g_extMgr.consumeNvsDirty()) g_extMgr.saveToNvs(prefs);
   web.handleClient();
   mqttLoop();

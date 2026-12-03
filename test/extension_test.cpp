@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include "firenet_pin_registry.h"
 #include "firenet_i2c_bus.h"
@@ -20,12 +21,15 @@ class MockI2CExtension : public firenet::Extension {
   const firenet::ConfigField* configFields() const override { return nullptr; }
   bool begin(const std::map<std::string, std::string>&, firenet::I2CBus& bus, std::string* err) override {
     if (!bus.isReady()) { if (err) *err = "bus not ready"; return false; }
+    starts_++;
     running_ = true;
     healthy_ = true;
     status_ = "ok";
     return true;
   }
-  void stop() override { running_ = false; status_ = "stopped"; }
+  void stop() override { stops_++; running_ = false; status_ = "stopped"; }
+  int starts() const { return starts_; }
+  int stops() const { return stops_; }
   void poll() override {}
   bool isRunning() const override { return running_; }
   bool isHealthy() const override { return healthy_; }
@@ -36,6 +40,7 @@ class MockI2CExtension : public firenet::Extension {
   std::vector<firenet::ExtensionValue> values_;
   bool running_ = false;
   bool healthy_ = true;
+  int starts_ = 0, stops_ = 0;
   std::string status_ = "not started";
 };
 } // namespace
@@ -122,30 +127,80 @@ int main() {
     assert(mgr.i2cBus().isReady());
     assert(mock_i2c.isRunning());
 
-    // Disabling MockI2CExtension stops the I2C bus again
+    // The pins cannot change while an I2C extension is enabled
+    assert(!mgr.configureI2CPins(10, 11, &err));
+    assert(err.find("Disable the I2C extensions") != std::string::npos);
+    assert(!mgr.configureI2CPins(-1, -1, &err));
+
+    // Configuring an enabled extension again restarts it (stop, then begin)
+    assert(mgr.setExtensionConfig("mock_i2c", true, {}, &err));
+    assert(mock_i2c.isRunning());
+    assert(mock_i2c.starts() == 2 && mock_i2c.stops() == 1);
+
+    // Disabling MockI2CExtension stops the I2C bus again, and the pins can change
     assert(mgr.setExtensionConfig("mock_i2c", false, {}, &err));
     assert(!mgr.i2cBus().isReady());
+    assert(mgr.configureI2CPins(10, 11, &err));
+
+    // Settings: unknown keys and out-of-range or malformed values are refused, and nothing changes
+    assert(!mgr.setExtensionConfig("dummy", true, {{"bogus_key", "1"}}, &err));
+    assert(err == "Unknown setting: bogus_key");
+    assert(!mgr.setExtensionConfig("dummy", true, {{"offset", "99"}}, &err));
+    assert(!mgr.setExtensionConfig("dummy", true, {{"offset", "1.5x"}}, &err));
+    assert(!mgr.setExtensionConfig("dummy", true, {{"offset", "nan"}}, &err));
+    assert(!mgr.setExtensionConfig("dummy", true, {{"simulate_error", "maybe"}}, &err));
+    assert(!mgr.isEnabled("dummy") && !dummy.isRunning());
 
     // Enable DummyExtension with offset -> check nested "values" object in jsonState()
     std::map<std::string, std::string> cfg = {{"offset", "10.0"}, {"simulate_error", "false"}};
     assert(mgr.setExtensionConfig("dummy", true, cfg, &err));
-    mgr.poll();
+    mgr.poll(1000);
     std::string st = mgr.jsonState();
-    assert(st.find("\"extensions\":{\"dummy\":{\"enabled\":true,\"running\":true,\"healthy\":true,\"status\":\"ok\",\"values\":{\"reading\":31.50,\"alert\":true}}") != std::string::npos);
+    assert(st.find("\"dummy\":{\"enabled\":true,\"running\":true,\"healthy\":true,\"fault\":false,\"status\":\"ok\",\"values\":{\"reading\":31.50,\"alert\":true}}") != std::string::npos);
 
-    // Auto-disable failsafe in ExtensionManager::poll()
-    std::map<std::string, std::string> err_cfg = {{"offset", "0.0"}, {"simulate_error", "true"}};
-    assert(mgr.setExtensionConfig("dummy", true, err_cfg, &err));
-    mgr.poll();
-    assert(!mgr.isEnabled("dummy"));
+    // A partial request keeps the other settings
+    assert(mgr.setExtensionConfig("dummy", true, {{"simulate_error", "0"}}, &err));
+    assert(mgr.jsonExtensions().find("\"key\":\"offset\"") != std::string::npos);
+    assert(mgr.jsonExtensions().find("\"value\":\"10.0\"") != std::string::npos);
+    assert(mgr.jsonExtensions().find("\"value\":\"false\"") != std::string::npos);
+
+    // A failing extension is stopped and marked faulty, but stays enabled (the user's choice is not saved over)
+    assert(mgr.setExtensionConfig("dummy", true, {{"simulate_error", "true"}}, &err));
+    mgr.poll(2000);
+    assert(mgr.isEnabled("dummy"));
     assert(!dummy.isRunning());
-    assert(mgr.consumeNvsDirty());
+    assert(!mgr.consumeNvsDirty());
     std::string st_after = mgr.jsonState();
-    assert(st_after.find("\"enabled\":false") != std::string::npos);
+    assert(st_after.find("\"enabled\":true,\"running\":false") != std::string::npos);
+    assert(st_after.find("\"fault\":true") != std::string::npos);
     assert(st_after.find("\"status\":\"Simulated sensor failure\"") != std::string::npos);
     assert(st_after.find("\"values\":{}") != std::string::npos);
+
+    // ...and started again once its delay (30 s, then doubling) has passed
+    mgr.poll(2000 + 29000);
+    assert(!dummy.isRunning());
+    mgr.poll(2000 + 30000);
+    assert(dummy.isRunning());      // restarted; still failing, so the next poll faults it again with a longer delay
+    mgr.poll(2000 + 30001);
+    assert(!dummy.isRunning());
+    mgr.poll(2000 + 30001 + 59000);
+    assert(!dummy.isRunning());
+    mgr.poll(2000 + 30001 + 60000);
+    assert(dummy.isRunning());
+
+    // Fixing the settings clears the fault
+    assert(mgr.setExtensionConfig("dummy", true, {{"simulate_error", "false"}}, &err));
+    mgr.poll(200000);
+    assert(dummy.isRunning() && mgr.jsonState().find("\"fault\":false") != std::string::npos);
   }
   std::cout << "ExtensionManager & failsafe checks: OK" << std::endl;
+
+  // 3b. Numbers that are not finite are written as null
+  {
+    assert(firenet::ExtensionManager::formatNumber(21.5f) == "21.50");
+    assert(firenet::ExtensionManager::formatNumber(std::nanf("")) == "null");
+    assert(firenet::ExtensionManager::formatNumber(INFINITY) == "null");
+  }
 
   // 4. Test generic MQTT discovery for extension values
   {
