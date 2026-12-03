@@ -395,7 +395,7 @@ static String jsonStoveSections() {
   float bTempF = (float)bTemp;
 
   // External request input of the stove (inputExternalRequest): the contact a room thermostat or an interlock is wired
-  // to (issue #163). Shown as the stove reports it; null when the stove does not send it (firmware 2.25).
+  // to (issue #163). Shown as the stove reports it; on firmware 2.25 it is code 017. Null until the stove has sent it.
   const char* extReqS = sensorKnown(m, "externalRequest") ? (sensorValue(m, "externalRequest", 0) ? "true" : "false") : "null";
 
   char roomTempS[16] = "null";
@@ -563,6 +563,8 @@ static String jsonState() {
   j += "\"generation\":" + String(m.generation) + ",";
   // How many heating time slots a day the stove takes (the second one has no numeric code on firmware 2.25).
   j += "\"schedule_slots_per_day\":" + String(m.v0_linked ? 1 : 2) + ",";
+  // The stove answers the numeric codes of firmware 2.25 and older: its error word has its own bit layout (see PROTOCOL.md).
+  j += "\"numeric_link\":" + String(m.v0_linked ? "true" : "false") + ",";
   // USB link diagnostics: host_connected = a USB host (the stove) has enumerated the bridge on its native USB port;
   // rx_bytes = bytes received from the stove since boot. Both stay false / 0 when the stove is plugged into the
   // board's UART/COM port, when the cable has no data wires, or when the stove is off.

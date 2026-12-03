@@ -1876,6 +1876,17 @@ const I18N = {
     stoveErrorTitle: "Erreur du poêle",
     stoveErrorCode: "Code",
     stoveErrorPelletsEmpty: "Réservoir de pellets vide",
+    err225NoPellets: "Plus de pellets",
+    err225Lid: "Trappe du réservoir ouverte",
+    err225NotIgnited: "Pas d'allumage",
+    err225Grate: "Grille défectueuse",
+    err225FlameSensor: "Sonde de flamme défectueuse",
+    err225AugerDefect: "Moteur de la vis défectueux",
+    err225AugerBlocked: "Moteur de la vis bloqué",
+    err225FlueFan: "Ventilateur de fumées défectueux",
+    err225LowPressure: "Dépression insuffisante",
+    err225AugerComm: "Pas de communication avec le moteur de la vis",
+    err225Display: "Pas de communication avec l'écran tactile",
     linkHintNoHostTitle: "La clé n'est pas reliée au poêle en USB",
     linkHintNoHostDesc: "Branchez le poêle sur le port USB natif de la carte (marqué « USB », pas « UART » ou « COM »), avec un câble de données, et vérifiez que le poêle est sous tension.",
     linkHintSilentTitle: "Le poêle ne répond pas",
@@ -2237,6 +2248,17 @@ const I18N = {
     stoveErrorTitle: "Stove error",
     stoveErrorCode: "Code",
     stoveErrorPelletsEmpty: "Pellet tank empty",
+    err225NoPellets: "No pellets",
+    err225Lid: "Pellet lid open",
+    err225NotIgnited: "Not ignited",
+    err225Grate: "Grate defect",
+    err225FlameSensor: "Flame sensor defect",
+    err225AugerDefect: "Auger motor defect",
+    err225AugerBlocked: "Auger motor blocked",
+    err225FlueFan: "Flue fan defect",
+    err225LowPressure: "Not enough low pressure",
+    err225AugerComm: "No communication with the auger motor",
+    err225Display: "No communication with the touch display",
     linkHintNoHostTitle: "The bridge is not connected to the stove over USB",
     linkHintNoHostDesc: "Plug the stove into the board's native USB port (labelled \"USB\", not \"UART\" or \"COM\"), with a data cable, and check that the stove is powered.",
     linkHintSilentTitle: "The stove does not answer",
@@ -2618,6 +2640,17 @@ const I18N = {
     "stoveErrorTitle": "Errore della stufa",
     "stoveErrorCode": "Codice",
     "stoveErrorPelletsEmpty": "Serbatoio pellet vuoto",
+    "err225NoPellets": "Pellet esauriti",
+    "err225Lid": "Coperchio del serbatoio aperto",
+    "err225NotIgnited": "Mancata accensione",
+    "err225Grate": "Griglia difettosa",
+    "err225FlameSensor": "Sensore di fiamma difettoso",
+    "err225AugerDefect": "Motore della coclea difettoso",
+    "err225AugerBlocked": "Motore della coclea bloccato",
+    "err225FlueFan": "Estrattore fumi difettoso",
+    "err225LowPressure": "Depressione insufficiente",
+    "err225AugerComm": "Nessuna comunicazione con il motore della coclea",
+    "err225Display": "Nessuna comunicazione con il display touch",
     "linkHintNoHostTitle": "Il bridge non è collegato alla stufa tramite USB",
     "linkHintNoHostDesc": "Collega la stufa alla porta USB nativa della scheda (indicata come \"USB\", non \"UART\" o \"COM\") con un cavo dati e verifica che la stufa sia alimentata.",
     "linkHintSilentTitle": "La stufa non risponde",
@@ -3019,6 +3052,17 @@ const I18N = {
     stoveErrorTitle: "Ofenfehler",
     stoveErrorCode: "Code",
     stoveErrorPelletsEmpty: "Pelletbehälter leer",
+    err225NoPellets: "Keine Pellets",
+    err225Lid: "Pelletbehälter-Deckel offen",
+    err225NotIgnited: "Nicht gezündet",
+    err225Grate: "Rost defekt",
+    err225FlameSensor: "Flammfühler defekt",
+    err225AugerDefect: "Schneckenmotor defekt",
+    err225AugerBlocked: "Schneckenmotor blockiert",
+    err225FlueFan: "Rauchsauger defekt",
+    err225LowPressure: "Zu wenig Unterdruck",
+    err225AugerComm: "Keine Kommunikation mit dem Schneckenmotor",
+    err225Display: "Keine Kommunikation mit dem Touch-Display",
     linkHintNoHostTitle: "Der Stick ist nicht per USB mit dem Ofen verbunden",
     linkHintNoHostDesc: "Den Ofen an den nativen USB-Anschluss der Platine anschließen (mit „USB“ beschriftet, nicht „UART“ oder „COM“), mit einem Datenkabel, und prüfen, ob der Ofen Strom hat.",
     linkHintSilentTitle: "Der Ofen antwortet nicht",
@@ -3380,6 +3424,17 @@ const I18N = {
     stoveErrorTitle: "Error de la estufa",
     stoveErrorCode: "Código",
     stoveErrorPelletsEmpty: "Depósito de pellets vacío",
+    err225NoPellets: "Sin pellets",
+    err225Lid: "Tapa del depósito de pellets abierta",
+    err225NotIgnited: "No se ha encendido",
+    err225Grate: "Parrilla defectuosa",
+    err225FlameSensor: "Sensor de llama defectuoso",
+    err225AugerDefect: "Motor del sinfín defectuoso",
+    err225AugerBlocked: "Motor del sinfín bloqueado",
+    err225FlueFan: "Ventilador de humos defectuoso",
+    err225LowPressure: "Depresión insuficiente",
+    err225AugerComm: "Sin comunicación con el motor del sinfín",
+    err225Display: "Sin comunicación con la pantalla táctil",
     linkHintNoHostTitle: "El pincho no está conectado a la estufa por USB",
     linkHintNoHostDesc: "Conecte la estufa al puerto USB nativo de la placa (etiquetado como \"USB\", no \"UART\" o \"COM\"), con un cable de datos, y verifique que la estufa esté encendida.",
     linkHintSilentTitle: "La estufa no responde",
@@ -5694,12 +5749,22 @@ async function tick() {
       document.getElementById('hopperLidBanner').style.display = (rawS.hopperLidClosed === 0) ? 'flex' : 'none';
     }
 
-    // Stove error: code 1 is "pellet tank empty", the other codes are shown as numbers.
+    // Stove error: code 1 is "pellet tank empty", the other codes are shown as numbers. A stove with firmware 2.25 or older
+    // (numeric link) has its own bit layout: the bits its code sets are named, with the words of its own text messages.
     const errBanner = document.getElementById('stoveErrorBanner');
     if (errBanner) {
       const errCode = stObj.error_code || 0;
       if (errCode !== 0) {
-        const what = errCode === 1 ? t.stoveErrorPelletsEmpty : t.stoveErrorCode + ' ' + errCode;
+        let what = errCode === 1 ? t.stoveErrorPelletsEmpty : t.stoveErrorCode + ' ' + errCode;
+        if (s.numeric_link) {
+          const bits = [[0x1, 'err225NoPellets'], [0x2, 'err225Lid'], [0x8, 'err225NotIgnited'], [0x10, 'err225Grate'],
+            [0x20, 'err225FlameSensor'], [0x40, 'err225AugerDefect'], [0x100, 'err225AugerBlocked'], [0x1000, 'err225FlueFan'],
+            [0x2000, 'err225LowPressure'], [0x8000, 'err225AugerComm'], [0x100000, 'err225Display']];
+          const names = bits.filter(([b]) => errCode & b).map(([, k]) => t[k]);
+          const rest = bits.reduce((r, [b]) => r & ~b, errCode);
+          if (rest) names.push(t.stoveErrorCode + ' ' + errCode);
+          what = names.join(', ');
+        }
         document.getElementById('stoveErrorBannerTitle').textContent = t.stoveErrorTitle + ': ' + what;
         errBanner.style.display = 'flex';
       } else {

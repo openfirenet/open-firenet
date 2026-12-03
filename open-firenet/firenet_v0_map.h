@@ -20,9 +20,21 @@ inline bool parseInt(const std::string& s, long& out) {
 }
 
 // Sensors. Read on a stove (issue #110): 000 room temperature (whole degrees), 001 flame temperature, 027 / 028 main state and sub state (the sub state sequence of an ignition matches the other firmware versions).
-// By comparison with the other firmware versions, not proven one by one: 002 to 004 errors, 005 auger in per mille, 007 flue fan
+// By comparison with the other firmware versions, not proven one by one: 004 (a state word), 005 auger in per mille, 007 flue fan
 // measured, 019 auger current. 012 pressure switch, 013 grate contact and 032 ignition element were matched with the stove display (issue #110 photos).
-// 016, 017 and 029 are not identified yet (external request is one of 016 / 017): kept under their code.
+// Read in the stove's code:
+// - 002 is the stove's error word (its bits are decoded by the page, see PROTOCOL.md), 003 its warning word: bit 0x1 room sensor signal lost,
+//   bit 0x2 pellet lid open (set while the lid input reads 0, cleared when it is back to 1). Same layout as the warnings of the other versions.
+// - 016 is the pellet lid input, 1 closed and 0 open: while it reads 0 the stove switches off the ignition element and the auger,
+//   and after 6 s of operation it raises its "pellet lid open" error. Seen on a stove (issue #162): 016 = 0 with 003 = 2, then both
+//   back to 1 and 0 within a few seconds.
+// - 017 is the external request input: a start (023 = 1) only moves on to ignition while it reads 1; when it stays at 0 during
+//   operation the stove goes out by itself.
+// - 047 to 064 are the stove's error counters, in the order of its own list (047 no pellets, 048 pellet lid open, 050 not ignited,
+//   051 grate, 052 flame sensor, 053 / 055 auger motor defect / blocked, 059 flue fan, 060 low pressure, 062 auger motor communication;
+//   049, 054, 056 to 058, 061, 063 and 064 are not named). They are named after their code (errCount047 ...): the errCount numbers
+//   of the other firmware versions do not follow the same order.
+// 029 is not identified yet: kept under its code.
 // Identity and counters: 034, 035, 038, 039, 041, 043, 044 and 046 read the same fields of the stove's persistent configuration, at the
 // same offsets and with the same sizes, as the getters behind the 2.27 records fabNumber, model, appVerBoard, tftVersion, pelletHours,
 // pelletsTotal, ignitionCount and onOffCycles. Seen on a SUMO on 2.25 (issue #162): model 12, versions 225, all four counters equal to its Info menu.
@@ -34,14 +46,14 @@ inline const char* sensorName(int code) {
     case 0: return "roomTemp";
     case 1: return "flame";
     case 2: return "errMask32";
-    case 3: return "errSub";
+    case 3: return "statusWarning";
     case 4: return "stateMask";
     case 5: return "augerSet";
     case 7: return "idFanMeas";
     case 12: return "pressureSwitch";
     case 13: return "gridContact";
-    case 16: return "in016";
-    case 17: return "in017";
+    case 16: return "hopperLidClosed";
+    case 17: return "externalRequest";
     case 19: return "augerCurrent";
     case 27: return "mainState";
     case 28: return "subState";
@@ -56,6 +68,12 @@ inline const char* sensorName(int code) {
     case 44: return "ignitionCount";
     case 45: return "serviceCountdown";
     case 46: return "onOffCycles";
+  }
+  if (code >= 47 && code <= 64) {
+    static const char* const errCount[18] = {"errCount047", "errCount048", "errCount049", "errCount050", "errCount051",
+      "errCount052", "errCount053", "errCount054", "errCount055", "errCount056", "errCount057", "errCount058", "errCount059",
+      "errCount060", "errCount061", "errCount062", "errCount063", "errCount064"};
+    return errCount[code - 47];
   }
   return nullptr;
 }

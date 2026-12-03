@@ -547,28 +547,43 @@ setup. A plain `WiFi.begin()` alone tends not to associate.
 
 ## Error / warning bitmasks
 
-### Warnings
+### Firmware 2.26 and later
 
-> Source of this table not verified. Observed live: `statusWarning` = `2` (bit 1) while
-> the pellet hopper lid is open; `32` on an INDUO without room sensor.
+The stove's firmware 2.27 holds a catalogue of error and warning texts (the words of its text messages), each with a mask
+(read in firmware). How these masks are packed into `statusError` / `statusSubError` / `statusWarning` on the wire is
+not proven.
+
+Warnings (`statusWarning`): `0x01` room sensor signal lost, `0x02` pellet lid open, `0x04` door open, `0x08` pellet lid or
+door open, `0x10` not enough low pressure, `0x20` air flaps calibrating, `0x40` burn-back or flue gas flap open, `0x80`
+stove not in position. Observed live: `2` while the pellet hopper lid is open; `32` on an INDUO without room sensor.
+
+Errors (`statusError`): `0x1` pellets, `0x2` room sensor, `0x4` bake sensor, `0x8` ignition (not ignited), `0x10` lid
+switch, `0x20` door switch, `0x40` lid or door switch, `0x80` grate, `0x100` flame sensor, `0x200` flaps, `0x400` discharge
+(auger) motor, `0x800` insertion motor, `0x1000` air flaps, `0x2000` pressure sensor, `0x4000` low pressure switch,
+`0x8000` flue fan, `0x10000` position switch, `0x20000` temperature limiter, `0x40000` touch display communication.
+
+### Firmware 2.25
+
+The error word (code `002`) has its own layout. These are the bits the stove's code sets, with the words of its own text
+messages (read in firmware, not seen on a stove yet); the page names them.
 
 | Bit | Meaning |
 |---|---|
-| 0 | Low pellet level |
-| 1 | Room sensor lost — switch to Manual mode |
-| 3 | Maintenance due |
-| 4 | Cleaning required |
+| `0x1` | No pellets |
+| `0x2` | Pellet lid open (more than 6 s) |
+| `0x8` | Not ignited |
+| `0x10` | Grate defect |
+| `0x20` | Flame sensor defect |
+| `0x40` | Auger motor defect |
+| `0x100` | Auger motor blocked |
+| `0x1000` | Flue fan defect |
+| `0x2000` | Not enough low pressure |
+| `0x8000` | No communication with the auger motor |
+| `0x100000` | No communication with the touch display |
 
-### Errors
-
-| Bit | Code | Meaning |
-|---|---|---|
-| 0 | F00 | Ignition failure |
-| 1 | F01 | Flame loss during operation |
-| 2 | F02 | Overtemperature |
-| 3 | F03 | Pellet sensor fault |
-| 4 | F04 | Flue sensor fault |
-| 5 | F05 | Induced-draft fan fault |
+The stove has texts for other bits (door, insertion motor, air flaps, temperature limiter, stove not in position) but
+never sets them. The warning word (code `003`) has the same layout as above: `0x1` room sensor signal lost, `0x2`
+pellet lid open.
 
 ---
 
@@ -617,9 +632,14 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
   same code back**, which the bridge does after every write.
 - Values are plain integers. The temperatures are in **whole degrees** (the other
   firmware versions use tenths): the bridge multiplies them by 10 to show them like the
-  others.
+  others. The room temperature is cut, not rounded (20.9 °C is sent as 20); no code gives
+  the tenths (read in firmware).
 - The stove checks almost nothing on a write (`025` takes 0 … 255), so the bridge only
   sends the values the stove display allows.
+- `027`, `028` and `032` can be written too: they set the main state, the sub state and the
+  ignition element directly, past the stove's own sequence (read in firmware). The bridge never
+  writes them. The codes `000` … `022`, `030` … `064` and `093` … `099` cannot be written: the
+  counters cannot be reset this way.
 
 ### Live readings
 
@@ -631,11 +651,16 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 | `012` | Pressure switch | seen (matched with the display) |
 | `013` | Grate contact | seen (matched with the display) |
 | `032` | Ignition element | seen (matched with the display) |
-| `002` … `004` | Error values (0 at rest) | by comparison with the other versions, not proven |
+| `002` | Error word, see [Error / warning bitmasks](#firmware-225) | read in firmware |
+| `003` | Warning word: `1` room sensor signal lost, `2` pellet lid open | read in firmware; `2` seen together with `016` = `0` |
+| `016` | Pellet lid: `1` closed, `0` open (the stove stops the auger and the ignition element while it is open) | read in firmware; seen changing with `003` |
+| `017` | External request: a start only goes on to ignition while it is `1`; at `0` during operation the stove goes out | read in firmware |
+| `004` | A state word (0 at rest) | not identified |
 | `005` | Auger, per mille | by comparison, not proven |
 | `007` | Flue fan, measured | by comparison, not proven |
 | `019` | Auger current | by comparison, not proven |
-| `016`, `017`, `029` | Digital inputs (the external request is one of `016` / `017`) | not identified |
+| `029` | Digital input | not identified |
+| `047` … `064` | Error counters, see below | read in firmware |
 
 ### Settings
 
@@ -671,7 +696,13 @@ the user reported the same (issue #162).
 | `045` | `serviceCountdown`, kg left until the service; computed by the stove from three stored values (read in firmware; seen on a SUMO on 2.25, equal to its Info menu) |
 | `046` | `onOffCycles`, on / off cycles |
 
-The codes `036`, `037`, `040`, `042`, `047` … `064`, `082` … `087`, `090` and the
+**Error counters.** `047` … `064` are the stove's error counters, published as `errCount047` … `errCount064`
+(read in firmware): `047` no pellets, `048` pellet lid open, `050` not ignited, `051` grate, `052` flame
+sensor, `053` auger motor defect, `055` auger motor blocked, `059` flue fan, `060` not enough low pressure, `062` auger
+motor communication. The others are not named. They do not follow the order of the `errCount` of the other firmware
+versions.
+
+The codes `036`, `037`, `040`, `042`, `082` … `087`, `090` and the
 texts `900` … `917` (versions, the stove clock) are read in turn and logged; their meaning
 is not mapped.
 
@@ -679,7 +710,8 @@ is not mapped.
 flag first and only then checks, and with an error it clears the flag again and goes to
 burn-off (read in firmware). The bridge therefore only sends a start when the stove is off
 or waiting, without error, with a cold flame sensor (below 100) and its "on" flag not set.
-The stove itself refuses an ignition above 139 degrees.
+The stove itself refuses an ignition above 139 degrees. It also waits, with its "on" flag set, while
+the external request (`017`) is `0`, and goes on by itself once it is `1` (read in firmware).
 
 ### Weekly schedule
 
