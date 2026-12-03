@@ -58,6 +58,8 @@ inline bool startAllowed(long errMask, long mainState, long subState, long onOff
 //   092 power level of the comfort mode: 1..4 (the range of the stove display, "Leistungsbedarf").
 // Returns an empty string for any other code or value (091, the room sensor offset, is read but not written: it was only ever
 // read as 0, so its meaning is not proven).
+// Never add 027, 028, 029 or 032 here: the stove takes them as writes of its main state, its sub state, an output not identified
+// and the ignition element, past its own sequence (read in the stove's code). This function is the only way a write frame is built.
 inline std::string writeFrame(int code, long value) {
   bool ok = false;
   switch (code) {

@@ -151,7 +151,7 @@ int main() {
     CH("reduced set point only 12..22", v0::writeFrame(81, 11).empty() && v0::writeFrame(81, 23).empty() && !v0::writeFrame(81, 12).empty() && !v0::writeFrame(81, 22).empty());
     CH("frost protection: 0 or 1, temperature 4..10", v0::writeFrame(88, 2).empty() && v0::writeFrame(88, -1).empty() && v0::writeFrame(89, 3).empty() && v0::writeFrame(89, 11).empty() && !v0::writeFrame(89, 4).empty() && !v0::writeFrame(89, 10).empty());
     CH("comfort power level only 1..4", v0::writeFrame(92, 0).empty() && v0::writeFrame(92, 5).empty() && !v0::writeFrame(92, 1).empty() && !v0::writeFrame(92, 4).empty());
-    CH("dangerous and other codes are never built", v0::writeFrame(27, 1).empty() && v0::writeFrame(28, 1).empty() && v0::writeFrame(82, 17).empty() && v0::writeFrame(91, 1).empty() && v0::writeFrame(900, 1).empty() && v0::writeFrame(-1, 1).empty());
+    CH("dangerous and other codes are never built", v0::writeFrame(27, 1).empty() && v0::writeFrame(28, 1).empty() && v0::writeFrame(29, 1).empty() && v0::writeFrame(32, 1).empty() && v0::writeFrame(32, 0).empty() && v0::writeFrame(82, 17).empty() && v0::writeFrame(91, 1).empty() && v0::writeFrame(900, 1).empty() && v0::writeFrame(-1, 1).empty());
 
     std::string w; uint32_t c = 1000; LinkV0Probe pw([&](const uint8_t* b, size_t n) { w.append((const char*)b, n); }, [&]() { return c; });
     std::vector<std::string> lg; pw.onDebug([&](const char* d, const std::string& f) { lg.push_back(std::string(d) + ":" + f); });
