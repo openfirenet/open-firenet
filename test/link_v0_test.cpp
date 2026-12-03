@@ -91,6 +91,7 @@ int main() {
   {
     StoveModel m;
     CH("room temperature is stored in tenths", v0map::apply(m, 0, "18", 5) && m.sensors["roomTemp"] == 180 && m.v0_linked && m.last_rx_ms == 5);
+    CH("no room sensor (1024) is kept as the no-sensor value", v0map::apply(m, 0, "1024", 6) && m.sensors["roomTemp"] == 1024);
     CH("flame temperature as is", v0map::apply(m, 1, "276", 6) && m.sensors["flame"] == 276);
     CH("main and sub state", v0map::apply(m, 27, "2", 7) && v0map::apply(m, 28, "9", 8) && m.sensors["mainState"] == 2 && m.sensors["subState"] == 9 && m.main_state == 2 && m.sub_state == 9);
     CH("schedule switch", v0map::apply(m, 80, "1", 9) && m.controls["heatingTimesActive"] == 1);

@@ -87,7 +87,12 @@ inline const char* controlName(int code) {
 }
 
 // Temperatures of the other firmware versions are in tenths of a degree for the room, the stove of 2.25 gives whole degrees.
-inline long scaled(int code, long v) { return (code == 0 || code == 26 || code == 81 || code == 89) ? v * 10 : v; }
+// Without a room sensor code 000 is the constant 1024, the same "no sensor" value as the other firmware versions: it is kept as it is,
+// or it would become 10240 and be shown as a temperature.
+inline long scaled(int code, long v) {
+  if (code == 0 && v == 1024) return 1024;
+  return (code == 0 || code == 26 || code == 81 || code == 89) ? v * 10 : v;
+}
 
 // The stove holds its weekdays Sunday first; the controls are named Monday first.
 inline const char* const* dayNames() { static const char* const n[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}; return n; }
