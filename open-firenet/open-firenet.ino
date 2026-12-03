@@ -1900,8 +1900,10 @@ static void mqttPublish() {
   String state;
   state.reserve(g_mqttStateSize);
   state += dev; state += ","; state += jsonHealth(true);
-  state += ","; state += g_extMgr.jsonState().c_str();
   if (linked) { state += ","; state += jsonStoveSections(); state += ","; state += jsonScheduleSection(); }
+  // After the stove sections: its texts (extension status) come from outside, so a mistake in them cannot shift the
+  // walk over the stove's values below.
+  state += ","; state += g_extMgr.jsonState().c_str();
   state += "}";
   if (state.length() > g_mqttStateSize) g_mqttStateSize = state.length() + 256;   // the next one fits at once
   uint32_t now = millis();
@@ -1943,9 +1945,7 @@ static void mqttPublish() {
         } else if (v.is_binary) {
           valStr = v.bool_val ? "true" : "false";
         } else {
-          char vbuf[32];
-          snprintf(vbuf, sizeof(vbuf), "%.2f", v.num_val);
-          valStr = vbuf;
+          valStr = firenet::ExtensionManager::formatNumber(v.num_val);   // null when not finite
         }
         uint64_t th = firenet::mqtt::SentValues::topicHash(extSec, v.key);
         uint32_t vh = firenet::mqtt::SentValues::valueHash(valStr);

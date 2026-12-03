@@ -19,7 +19,9 @@ template <class F>
 inline void forEachValue(std::string_view json, F&& f) {
   auto ws = [&](size_t& p) { while (p < json.size() && (json[p] == ' ' || json[p] == '\n' || json[p] == '\t' || json[p] == '\r')) p++; };
   auto str = [&](size_t& p, std::string_view& v) {        // p on the opening quote; leaves p after the closing one
-    size_t e = json.find('"', p + 1); if (e == std::string_view::npos) return false;
+    size_t e = p + 1;                                     // an escaped quote (\") does not end the string
+    while (e < json.size() && json[e] != '"') e += (json[e] == '\\') ? 2 : 1;
+    if (e >= json.size()) return false;
     v = json.substr(p + 1, e - p - 1); p = e + 1; return true;
   };
   std::string_view section;
