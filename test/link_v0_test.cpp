@@ -93,13 +93,18 @@ int main() {
     CH("room temperature is stored in tenths", v0map::apply(m, 0, "18", 5) && m.sensors["roomTemp"] == 180 && m.v0_linked && m.last_rx_ms == 5);
     CH("no room sensor (1024) is kept as the no-sensor value", v0map::apply(m, 0, "1024", 6) && m.sensors["roomTemp"] == 1024);
     CH("flame temperature as is", v0map::apply(m, 1, "276", 6) && m.sensors["flame"] == 276);
+    CH("003 is the warning word", v0map::apply(m, 3, "2", 6) && m.sensors["statusWarning"] == 2 && !m.sensors.count("errSub"));
+    CH("016 is the pellet lid, 017 the external request", v0map::apply(m, 16, "0", 6) && m.sensors["hopperLidClosed"] == 0
+       && v0map::apply(m, 17, "1", 6) && m.sensors["externalRequest"] == 1);
+    CH("047 to 064 are the error counters", v0map::apply(m, 47, "3", 6) && m.sensors["errCount047"] == 3
+       && v0map::apply(m, 64, "1", 6) && m.sensors["errCount064"] == 1 && !v0map::sensorName(65));
     CH("main and sub state", v0map::apply(m, 27, "2", 7) && v0map::apply(m, 28, "9", 8) && m.sensors["mainState"] == 2 && m.sensors["subState"] == 9 && m.main_state == 2 && m.sub_state == 9);
     CH("schedule switch", v0map::apply(m, 80, "1", 9) && m.controls["heatingTimesActive"] == 1);
     CH("daily ranges, Sunday first, in minutes", v0map::apply(m, 65, "1020", 9) && v0map::apply(m, 66, "1320", 9) && v0map::apply(m, 77, "60", 9) && v0map::apply(m, 78, "120", 9) &&
        m.v0_sched[0] == 1020 && m.v0_sched[1] == 1320 && m.v0_sched[12] == 60 && m.v0_sched[13] == 120 && m.controls["heatTimeSun1"] == 17002200 && m.controls["heatTimeSun2"] == 0 && m.controls["heatTimeSat1"] == 1000200 && m.controls["heatTimeSat2"] == 0);
     CH("a day without range is an empty slot", v0map::apply(m, 67, "0", 9) && v0map::apply(m, 68, "0", 9) && m.controls["heatTimeMon1"] == 0);
     CH("range from midnight keeps the leading zero out", v0map::apply(m, 67, "0", 9) && v0map::apply(m, 68, "720", 9) && m.controls["heatTimeMon1"] == 1200);
-    CH("pressure switch and unidentified inputs", v0map::apply(m, 12, "1", 9) && m.sensors["pressureSwitch"] == 1 && v0map::apply(m, 16, "1", 9) && m.sensors["in016"] == 1);
+    CH("pressure switch and unidentified input", v0map::apply(m, 12, "1", 9) && m.sensors["pressureSwitch"] == 1 && v0map::apply(m, 29, "1", 9) && m.sensors["in029"] == 1);
     CH("comfort power level and room offset are named", v0map::apply(m, 92, "3", 10) && m.controls["roomSensorPower"] == 3 && v0map::apply(m, 91, "-10", 10) && m.controls["roomTempOffset"] == -10);
     CH("stove identity", v0map::apply(m, 35, "12", 11) && m.sensors["model"] == 12 && v0map::apply(m, 38, "224", 11) && m.sensors["appVerBoard"] == 224 &&
        v0map::apply(m, 39, "224", 11) && m.sensors["tftVersion"] == 224 && v0map::apply(m, 34, "1", 11) && m.sensors["fabNumber"] == 1);
@@ -146,7 +151,7 @@ int main() {
     CH("reduced set point only 12..22", v0::writeFrame(81, 11).empty() && v0::writeFrame(81, 23).empty() && !v0::writeFrame(81, 12).empty() && !v0::writeFrame(81, 22).empty());
     CH("frost protection: 0 or 1, temperature 4..10", v0::writeFrame(88, 2).empty() && v0::writeFrame(88, -1).empty() && v0::writeFrame(89, 3).empty() && v0::writeFrame(89, 11).empty() && !v0::writeFrame(89, 4).empty() && !v0::writeFrame(89, 10).empty());
     CH("comfort power level only 1..4", v0::writeFrame(92, 0).empty() && v0::writeFrame(92, 5).empty() && !v0::writeFrame(92, 1).empty() && !v0::writeFrame(92, 4).empty());
-    CH("dangerous and other codes are never built", v0::writeFrame(27, 1).empty() && v0::writeFrame(28, 1).empty() && v0::writeFrame(82, 17).empty() && v0::writeFrame(91, 1).empty() && v0::writeFrame(900, 1).empty() && v0::writeFrame(-1, 1).empty());
+    CH("dangerous and other codes are never built", v0::writeFrame(27, 1).empty() && v0::writeFrame(28, 1).empty() && v0::writeFrame(29, 1).empty() && v0::writeFrame(32, 1).empty() && v0::writeFrame(32, 0).empty() && v0::writeFrame(82, 17).empty() && v0::writeFrame(91, 1).empty() && v0::writeFrame(900, 1).empty() && v0::writeFrame(-1, 1).empty());
 
     std::string w; uint32_t c = 1000; LinkV0Probe pw([&](const uint8_t* b, size_t n) { w.append((const char*)b, n); }, [&]() { return c; });
     std::vector<std::string> lg; pw.onDebug([&](const char* d, const std::string& f) { lg.push_back(std::string(d) + ":" + f); });
