@@ -28,7 +28,7 @@ inline bool parseInt(const std::string& s, long& out) {
 // pelletsTotal, ignitionCount and onOffCycles. Seen on a SUMO on 2.25 (issue #162): model 12, versions 225, all four counters equal to its Info menu.
 // 045 is computed by the stove (read handler at 0x80035ed2): short +0xf6 minus (short +0x10 plus short +0x12 / 30), the fields that
 // are kgTillCleaning, serviceOffset and serviceMinutes in 2.27. It is the kg left until the service, serviceCountdown on the other versions
-// (a stove on 2.28 sends kgTillCleaning 1500, serviceOffset 733, serviceMinutes 0, serviceCountdown 767). Not seen on a 2.25 stove yet.
+// (a stove on 2.28 sends kgTillCleaning 1500, serviceOffset 733, serviceMinutes 0, serviceCountdown 767). Seen on a SUMO on 2.25: equal to its Info menu (issue #162).
 inline const char* sensorName(int code) {
   switch (code) {
     case 0: return "roomTemp";
