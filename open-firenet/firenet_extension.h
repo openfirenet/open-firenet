@@ -59,6 +59,8 @@ class Extension {
   // Lifecycle
   virtual bool begin(const std::map<std::string, std::string>& config, I2CBus& bus, std::string* error_msg) = 0;
   virtual void stop() = 0;
+  // Runs in loop() under ExtensionManager's lock (also taken by the MQTT task):
+  // poll() MUST NOT block (no I2C transfers or delays); sensor reads belong in the extension's own task.
   virtual void poll() = 0;
 
   // Status & Health

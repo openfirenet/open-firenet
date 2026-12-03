@@ -51,6 +51,9 @@ class PinRegistry {
       reserve(2, "display");
       reserve(1, "display");
       reserve(38, "display");
+    } else if (board == "tdongle_off") {
+      // T-Dongle with screen off still drives the backlight on GPIO 38
+      reserve(38, "display");
     }
   }
 

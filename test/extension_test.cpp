@@ -73,6 +73,11 @@ int main() {
     assert(!reg_tdongle.isAvailable(4, &err));
     assert(!reg_tdongle.isAvailable(38, &err));
 
+    firenet::PinRegistry reg_tdongle_off;
+    reg_tdongle_off.reserveBoardDisplay("tdongle_off");
+    assert(!reg_tdongle_off.isAvailable(38, &err));
+    assert(reg_tdongle_off.isAvailable(2, &err));
+
     firenet::PinRegistry reg_eth;
     reg_eth.reserveBoardEthernet("waveshare_s3_eth");
     assert(!reg_eth.isAvailable(14, &err));
