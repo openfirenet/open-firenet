@@ -1822,14 +1822,13 @@ static void mqttDiscoveryStep() {
         if (found) return;
         const size_t vc = ext.valueCount();
         if (extIdx < cursor + vc) {
+          // An extension that is not running gets its entities removed, so that a configuration retained by the broker
+          // (an extension switched off, or found faulty after a restart) does not stay behind.
           const bool active = en && ext.isRunning() && ext.isHealthy();
-          if (active || g_mqttDiscRemove) {
-            found = firenet::mqtt::extensionDiscoveryEntity(
-              ext.id(), ext.name(), ext.values()[extIdx - cursor], dev, g_mqttDiscRemove, topic, payload);
-          } else {
-            // Skip inactive extension entities by advancing past them.
-            g_mqttDiscNext++;
-            found = true;
+          found = true;
+          if (!firenet::mqtt::extensionDiscoveryEntity(ext.id(), ext.name(), ext.values()[extIdx - cursor], dev,
+                                                       g_mqttDiscRemove || !active, topic, payload)) {
+            g_mqttDiscNext++;   // an entity that cannot be announced is skipped, the others still are
             topic.clear();
           }
         }
@@ -1847,7 +1846,8 @@ static void mqttDiscoveryStep() {
   }
 }
 
-static void mqttPublishExtensionDiscovery(const firenet::Extension& ext, bool remove) {
+// Returns false when the outbox was full: the caller tries again at the next pass.
+static bool mqttPublishExtensionDiscovery(const firenet::Extension& ext, bool remove) {
   uint8_t mac[6] = {}; esp_read_mac(mac, ESP_MAC_WIFI_STA);
   char id[32]; snprintf(id, sizeof id, "openfirenet_%02x%02x%02x", mac[3], mac[4], mac[5]);
   firenet::mqtt::DiscoveryDevice dev;
@@ -1863,9 +1863,10 @@ static void mqttPublishExtensionDiscovery(const firenet::Extension& ext, bool re
   for (size_t i = 0; i < vc; i++) {
     if (firenet::mqtt::extensionDiscoveryEntity(ext.id(), ext.name(), vals[i], dev, remove, topic, payload)) {
       std::lock_guard<std::mutex> lk(g_mqttMx);
-      mqttOutboxPush(topic, payload);
+      if (!mqttOutboxPush(topic, payload)) return false;
     }
   }
+  return true;
 }
 
 // Queues what changed: the JSON state at most every 5 s (and at least every 60 s), then up to 25 single values per
@@ -1885,10 +1886,7 @@ static void mqttPublish() {
       bool avail = en && ext.isRunning() && ext.isHealthy();
       auto it = s_lastExtAvail.find(ext.id());
       bool prev = (it != s_lastExtAvail.end()) ? it->second : false;
-      if (avail != prev) {
-        mqttPublishExtensionDiscovery(ext, !avail);
-        s_lastExtAvail[ext.id()] = avail;
-      }
+      if (avail != prev && mqttPublishExtensionDiscovery(ext, !avail)) s_lastExtAvail[ext.id()] = avail;
     });
   }
   mqttDiscoveryStep();
