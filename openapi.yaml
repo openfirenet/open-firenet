@@ -81,23 +81,41 @@ paths:
           description: Current I2C bus status, registered extensions, configuration schema and values
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Extensions" }
     post:
       tags: [Bridge]
       summary: Configure shared I2C pins or an extension
+      description: >-
+        Either the I2C pins (`sda` and `scl`; refused while an I2C extension is enabled; `-1` for both clears them), or
+        one extension (`id`, optional `enabled`, and any of its declared settings by key). Settings are checked against
+        their type and range and merged into the current ones; an unknown key or a bad value is refused and nothing
+        changes. JSON body or form fields.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              properties:
+                sda: { type: integer, description: "SDA GPIO, -1 to clear" }
+                scl: { type: integer, description: "SCL GPIO, -1 to clear" }
+                id: { type: string, description: "Extension to configure" }
+                enabled: { type: boolean }
+              additionalProperties: { type: string, description: "A declared setting of the extension, by key" }
       responses:
         "200":
           description: Updated extensions state
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Extensions" }
         "400":
           description: Invalid pin or extension configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
   /api/state:
     get:
       tags: [Stove]
@@ -557,6 +575,30 @@ components:
               ok: { type: boolean }
               reboot: { type: boolean }
   schemas:
+    Extensions:
+      type: object
+      properties:
+        i2c:
+          type: object
+          properties:
+            ready: { type: boolean }
+            sda: { type: integer }
+            scl: { type: integer }
+        extensions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              i2c_address: { type: integer }
+              enabled: { type: boolean }
+              running: { type: boolean }
+              healthy: { type: boolean }
+              fault: { type: boolean }
+              status: { type: string }
+              config_fields: { type: array, items: { type: object } }
+              values: { type: array, items: { type: object } }
     Mode:
       type: string
       enum: [manual, auto, comfort]
@@ -647,7 +689,18 @@ components:
         stove: { $ref: "#/components/schemas/Stove" }
         sensors: { $ref: "#/components/schemas/Sensors" }
         controls: { $ref: "#/components/schemas/ControlsState" }
-        extensions: { type: object, description: "Registered extensions keyed by id, each with enabled, running, healthy, status, and values" }
+        extensions:
+          type: object
+          description: Registered extensions keyed by id
+          additionalProperties:
+            type: object
+            properties:
+              enabled: { type: boolean, description: "The user's choice, kept across restarts" }
+              running: { type: boolean }
+              healthy: { type: boolean }
+              fault: { type: boolean, description: "Stopped after a failure; started again automatically after a delay (30 s, doubling up to 30 min)" }
+              status: { type: string }
+              values: { type: object, description: "Value key -> number, boolean or null (null when not valid or not finite)" }
         wifi_mode: { type: string, enum: [STA, AP, "OFF"], description: "Wi-Fi mode: AP during setup, STA on the home Wi-Fi, OFF in Ethernet mode without the recovery hotspot" }
         network_mode: { type: string, enum: [STA, AP, ETH, "OFF"], description: "Active network interface; Ethernet takes priority over the recovery hotspot" }
         ethernet_enabled: { type: boolean, description: "Running in Ethernet mode, including while the recovery hotspot is open" }

@@ -1840,6 +1840,13 @@ const I18N = {
     extSave: "Enregistrer",
     extSaved: "Enregistré",
     extEnabled: "Activée",
+    extI2cReady: "Prêt",
+    extI2cIdle: "Inactif",
+    extError: "Erreur",
+    extOk: "OK",
+    extStopped: "Arrêtée",
+    extNotStarted: "Non démarrée",
+    extFault: "En panne, nouvel essai automatique",
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
     logAuto: "Auto",
     logDownload: "Télécharger",
@@ -2208,6 +2215,13 @@ const I18N = {
     extSave: "Save",
     extSaved: "Saved",
     extEnabled: "Enabled",
+    extI2cReady: "Ready",
+    extI2cIdle: "Idle",
+    extError: "Error",
+    extOk: "OK",
+    extStopped: "Stopped",
+    extNotStarted: "Not started",
+    extFault: "Fault, retrying automatically",
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
     logAuto: "Auto",
     logDownload: "Download",
@@ -2584,6 +2598,13 @@ const I18N = {
     "extSave": "Salva",
     "extSaved": "Salvato",
     "extEnabled": "Attiva",
+    "extI2cReady": "Pronto",
+    "extI2cIdle": "Inattivo",
+    "extError": "Errore",
+    "extOk": "OK",
+    "extStopped": "Fermata",
+    "extNotStarted": "Non avviata",
+    "extFault": "Guasto, nuovo tentativo automatico",
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
     "logAuto": "Auto",
     "logDownload": "Scarica",
@@ -3004,6 +3025,13 @@ const I18N = {
     extSave: "Speichern",
     extSaved: "Gespeichert",
     extEnabled: "Aktiviert",
+    extI2cReady: "Bereit",
+    extI2cIdle: "Inaktiv",
+    extError: "Fehler",
+    extOk: "OK",
+    extStopped: "Gestoppt",
+    extNotStarted: "Nicht gestartet",
+    extFault: "Störung, automatischer neuer Versuch",
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
     logAuto: "Auto",
     logDownload: "Herunterladen",
@@ -3372,6 +3400,13 @@ const I18N = {
     extSave: "Guardar",
     extSaved: "Guardado",
     extEnabled: "Activada",
+    extI2cReady: "Listo",
+    extI2cIdle: "Inactivo",
+    extError: "Error",
+    extOk: "OK",
+    extStopped: "Detenida",
+    extNotStarted: "No iniciada",
+    extFault: "Avería, nuevo intento automático",
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
     logAuto: "Auto",
     logDownload: "Descargar",
@@ -6090,9 +6125,16 @@ async function loadExtensions() {
     if (sda && _extMeta.i2c) sda.value = _extMeta.i2c.sda >= 0 ? _extMeta.i2c.sda : '';
     if (scl && _extMeta.i2c) scl.value = _extMeta.i2c.scl >= 0 ? _extMeta.i2c.scl : '';
     const st = document.getElementById('extI2cStatus');
-    if (st && _extMeta.i2c) st.textContent = _extMeta.i2c.ready ? 'Ready' : 'Idle';
+    const tt = I18N[curLang] || I18N.en;
+    if (st && _extMeta.i2c) st.textContent = _extMeta.i2c.ready ? tt.extI2cReady : tt.extI2cIdle;
     renderExtensionsList();
   } catch (e) { /* ignored */ }
+}
+// The status shown for an extension: the usual ones translated, a fault with the extension's own message.
+function extStatusText(ext, t) {
+  if (ext.fault) return t.extFault + (ext.status ? ': ' + ext.status : '');
+  const known = { 'ok': t.extOk, 'stopped': t.extStopped, 'not started': t.extNotStarted };
+  return known[ext.status] || ext.status || '';
 }
 function renderExtensionsList() {
   const list = document.getElementById('extList');
@@ -6103,8 +6145,9 @@ function renderExtensionsList() {
     const box = document.createElement('div');
     box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px';
     let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
-      '<div><b>' + escHtml(ext.name) + '</b> <small style="color:var(--text-dim)">(' + escHtml(ext.status) + ')</small></div>' +
-      '<label class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></label></div>';
+      '<div><b>' + escHtml(ext.name) + '</b> <small style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
+      '<label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-dim)">' + escHtml(t.extEnabled) +
+      ' <span class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></span></label></div>';
     if (ext.config_fields && ext.config_fields.length) {
       html += '<div style="display:flex;gap:10px;flex-wrap:wrap">';
       ext.config_fields.forEach(cf => {
@@ -6126,8 +6169,9 @@ function renderExtensionsList() {
     }
     html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">' +
       '<span id="extNote_' + escHtml(ext.id) + '" style="font-size:0.8rem;color:var(--text-dim)"></span>' +
-      '<button type="button" class="power-btn" style="padding:6px 14px;font-size:0.85rem" onclick="saveExtension(\'' + escHtml(ext.id) + '\')">' + escHtml(t.extSave) + '</button></div>';
+      '<button type="button" class="power-btn ext-save" style="padding:6px 14px;font-size:0.85rem">' + escHtml(t.extSave) + '</button></div>';
     box.innerHTML = html;
+    box.querySelector('.ext-save').addEventListener('click', () => saveExtension(ext.id));
     list.appendChild(box);
   });
 }
@@ -6143,8 +6187,8 @@ async function saveI2cPins() {
     if (r.ok) {
       if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
       loadExtensions();
-    } else if (note) { note.textContent = j.error || 'Error'; note.style.color = '#ef4444'; }
-  } catch (e) { if (note) { note.textContent = 'Error'; note.style.color = '#ef4444'; } }
+    } else if (note) { note.textContent = j.error || t.extError; note.style.color = '#ef4444'; }
+  } catch (e) { if (note) { note.textContent = t.extError; note.style.color = '#ef4444'; } }
 }
 async function saveExtension(id) {
   const t = I18N[curLang] || I18N.en;
@@ -6164,10 +6208,10 @@ async function saveExtension(id) {
       if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
       loadExtensions();
     } else if (note) {
-      note.textContent = j.error || 'Error'; note.style.color = '#ef4444';
+      note.textContent = j.error || t.extError; note.style.color = '#ef4444';
       loadExtensions();
     }
-  } catch (e) { if (note) { note.textContent = 'Error'; note.style.color = '#ef4444'; } }
+  } catch (e) { if (note) { note.textContent = t.extError; note.style.color = '#ef4444'; } }
 }
 function renderExtensionDashboard(s) {
   const host = document.getElementById('extDashboardCards');
@@ -6193,7 +6237,8 @@ function renderExtensionDashboard(s) {
       const txt = v == null ? '--' : (typeof v === 'number' ? v.toFixed(1) : String(v));
       return '<div style="font-size:0.85rem">' + escHtml(lbl) + ': <b>' + escHtml(txt) + '</b>' + (unit ? ' <span class="unit">' + escHtml(unit) + '</span>' : '') + '</div>';
     }).filter(Boolean).join('');
-    html += '<div class="card" data-card="ext_' + escHtml(id) + '"><div class="card-tools"></div>' +
+    // Not a data-card: these cards follow the pellets card and stay out of the layout editor.
+    html += '<div class="card" data-ext="' + escHtml(id) + '">' +
       '<div class="card-header"><span>' + escHtml(title) + '</span></div>' +
       '<div style="display:flex;flex-direction:column;gap:4px">' + (lines || '--') + '</div></div>';
   });
