@@ -27,6 +27,12 @@ class PinRegistry {
     // Default UART0 / debug pins
     reserveHardwired(43, "uart0_tx");
     reserveHardwired(44, "uart0_rx");
+
+    // Strapping pins read at reset: a pull-up or pull-down from an I2C device could change the boot (3: JTAG source,
+    // 45: flash voltage, 46: boot mode and ROM messages)
+    reserveHardwired(3, "strapping");
+    reserveHardwired(45, "strapping");
+    reserveHardwired(46, "strapping");
   }
 
   void reserveHardwired(int pin, const char* owner) {
@@ -35,24 +41,23 @@ class PinRegistry {
     }
   }
 
+  // The "_off" variants still drive every screen pin once at start-up to put the screen to sleep (Display::blank()),
+  // so they reserve the same pins as the screen itself.
   void reserveBoardDisplay(const std::string& board) {
-    if (board == "pocket_dongle") {
+    if (board == "pocket_dongle" || board == "pocket_dongle_off") {
       // Pocket Dongle display pins: 10, 11, 12, 13, 14
       reserve(10, "display");
       reserve(11, "display");
       reserve(12, "display");
       reserve(13, "display");
       reserve(14, "display");
-    } else if (board == "tdongle") {
+    } else if (board == "tdongle" || board == "tdongle_off") {
       // T-Dongle display pins: 5, 3, 4, 2, 1, 38
       reserve(5, "display");
       reserve(3, "display");
       reserve(4, "display");
       reserve(2, "display");
       reserve(1, "display");
-      reserve(38, "display");
-    } else if (board == "tdongle_off") {
-      // T-Dongle with screen off still drives the backlight on GPIO 38
       reserve(38, "display");
     }
   }
@@ -70,8 +75,8 @@ class PinRegistry {
   }
 
   bool isAvailable(int pin, std::string* reason = nullptr) const {
-    if (pin < 0 || pin > 48) {
-      if (reason) *reason = "Invalid GPIO pin (must be 0..48)";
+    if (pin < 0 || pin > 48 || (pin >= 22 && pin <= 25)) {
+      if (reason) *reason = "Invalid GPIO pin (the ESP32-S3 has GPIO 0..21 and 26..48)";
       return false;
     }
     auto it_h = hardwired_.find(pin);

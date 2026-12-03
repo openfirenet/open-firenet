@@ -80,8 +80,16 @@ int main() {
 
     firenet::PinRegistry reg_tdongle_off;
     reg_tdongle_off.reserveBoardDisplay("tdongle_off");
-    assert(!reg_tdongle_off.isAvailable(38, &err));
-    assert(reg_tdongle_off.isAvailable(2, &err));
+    for (int p : {1, 2, 4, 5, 38}) assert(!reg_tdongle_off.isAvailable(p, &err));
+
+    firenet::PinRegistry reg_pocket_off;
+    reg_pocket_off.reserveBoardDisplay("pocket_dongle_off");
+    for (int p = 10; p <= 14; ++p) assert(!reg_pocket_off.isAvailable(p, &err));
+
+    // Strapping pins and GPIO numbers the ESP32-S3 does not have
+    for (int p : {3, 45, 46}) assert(!reg.isAvailable(p, &err));
+    for (int p = 22; p <= 25; ++p) assert(!reg.isAvailable(p, &err));
+    assert(reg.isAvailable(21, &err) && reg.isAvailable(47, &err));
 
     firenet::PinRegistry reg_eth;
     reg_eth.reserveBoardEthernet("waveshare_s3_eth");
