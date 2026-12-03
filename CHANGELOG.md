@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.3.0 (2026-12-02)
+
+### New
+- The stove's external request input (the contact a room thermostat or an interlock is wired to) is published as `external_request` in the API and over MQTT (`openfirenet/sensors/external_request`), with a Home Assistant discovery entity. (#163)
+
+### Fixes
+- `flash.sh`: flashing over USB failed with esptool 4 (the version of Ubuntu 24.04 and Linux Mint 22) with "invalid choice: 'default-reset'". It now works with esptool 4 and 5. (#163)
+- Stoves with firmware 2.25 and older: the stove model, its firmware version and the counters (pellets burnt, hours of heating, ignitions, on / off cycles) are now shown, on the page, in the API, over MQTT and in Home Assistant, with the kg left until the service. (#162)
+
 ## v5.2.0 (2026-11-26)
 
 ### New

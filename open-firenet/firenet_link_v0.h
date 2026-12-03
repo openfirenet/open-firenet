@@ -124,9 +124,9 @@ public:
   // change by themselves; only a change is logged): 023 to 026, 034 to 046 (struct fields), 047 to 092 (parameters, with seven pairs of
   // shorts that look like one time range per weekday), 900 to 917 (texts such as versions and the stove clock).
   static constexpr int CFG_PER_CYCLE = 8;
-  static constexpr int CFG_COUNT = 77;
+  static constexpr int CFG_COUNT = 78;
   static constexpr int CFG[CFG_COUNT] = {
-    23, 24, 25, 26, 34, 35, 37, 38, 39, 41, 43, 44, 46,
+    23, 24, 25, 26, 34, 35, 37, 38, 39, 41, 43, 44, 45, 46,
     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78,
     79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92,
     900, 901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912, 913, 914, 915, 916, 917};

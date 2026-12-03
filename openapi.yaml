@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Open Firenet bridge API
-  version: 5.2.0
+  version: 5.3.0
   description: |
     Local REST API of the Open Firenet bridge, the ESP32-S3 that replaces the RIKA Firenet stick. It is served on your
     network at `http://open-firenet.local` (or the bridge's IP address), without key or account.
@@ -755,6 +755,7 @@ components:
         power_actual_percent: { type: integer, description: "Power the stove really runs at. In comfort mode the stove sets it itself, whatever `power_percent` says. 0 when it is not heating." }
         air_flaps_percent: { type: number, nullable: true }
         air_flaps_target_percent: { type: number, nullable: true }
+        external_request: { type: boolean, nullable: true, description: "External request input of the stove (room thermostat or interlock contact), as the stove reports it; null when the stove does not send it (firmware 2.25)" }
     ControlsState:
       type: object
       description: The current settings

@@ -100,6 +100,11 @@ int main() {
     CH("range from midnight keeps the leading zero out", v0map::apply(m, 67, "0", 9) && v0map::apply(m, 68, "720", 9) && m.controls["heatTimeMon1"] == 1200);
     CH("pressure switch and unidentified inputs", v0map::apply(m, 12, "1", 9) && m.sensors["pressureSwitch"] == 1 && v0map::apply(m, 16, "1", 9) && m.sensors["in016"] == 1);
     CH("comfort power level and room offset are named", v0map::apply(m, 92, "3", 10) && m.controls["roomSensorPower"] == 3 && v0map::apply(m, 91, "-10", 10) && m.controls["roomTempOffset"] == -10);
+    CH("stove identity", v0map::apply(m, 35, "12", 11) && m.sensors["model"] == 12 && v0map::apply(m, 38, "224", 11) && m.sensors["appVerBoard"] == 224 &&
+       v0map::apply(m, 39, "224", 11) && m.sensors["tftVersion"] == 224 && v0map::apply(m, 34, "1", 11) && m.sensors["fabNumber"] == 1);
+    CH("counters", v0map::apply(m, 41, "2826", 11) && m.sensors["pelletHours"] == 2826 && v0map::apply(m, 43, "2885", 11) && m.sensors["pelletsTotal"] == 2885 &&
+       v0map::apply(m, 44, "750", 11) && m.sensors["ignitionCount"] == 750 && v0map::apply(m, 46, "48", 11) && m.sensors["onOffCycles"] == 48);
+    CH("kg until the service", v0map::apply(m, 45, "594", 11) && m.sensors["serviceCountdown"] == 594);
     CH("settings go to the controls", v0map::apply(m, 26, "21", 10) && m.controls["roomTarget"] == 210 && v0map::apply(m, 24, "2", 10) && m.controls["mode"] == 2);
     CH("frost protection and set back", v0map::apply(m, 88, "1", 10) && m.controls["frostProtectionActive"] == 1 && v0map::apply(m, 89, "5", 10) && m.controls["frostProtectionTemp"] == 50 && v0map::apply(m, 81, "17", 10) && m.controls["setBackTemp"] == 170);
     CH("text and unknown codes are not stored", !v0map::apply(m, 901, "SUMO", 11) && !v0map::apply(m, 6, "0", 11) && m.sensors.count("in006") == 0);

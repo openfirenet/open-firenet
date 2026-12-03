@@ -361,8 +361,8 @@ is slot *p* below for *p* < 2 and *p* + 1 from 2 on (87 slots).
 | 28 | stageCur1 | `inputCurrentStage` | Current heating stage (%) |
 | 29 | stageTgt2 | `inputTargetStagePID` | Target stage of the regulation (%) |
 | 30 | stageCur | `inputCurrentStagePID` | Current stage of the regulation (%) |
-| 31 | mainState | `statusMainState` | `0` Off, `1` Standby, `2` Ignition, `3` Flame Start, `4` Heating, `5` Grate Cleaning, `6` Burn Off, `7` Split Log |
-| 32 | subState | `statusSubState` | Sub-state |
+| 31 | mainState | `statusMainState` | `0` Off, `1` Standby, `2` Ignition, `3` Flame Start, `4` Heating, `5` Grate Cleaning, `6` Burn Off, split log states; see [Main state and sub-state](#main-state-and-sub-state) |
+| 32 | subState | `statusSubState` | Step within the main state; see [Main state and sub-state](#main-state-and-sub-state) |
 | 33 | rssi | `statusWifiStrength` | Wi-Fi signal the dongle reports in `GET_REVISION` |
 | 34 | ecoModePossible | `parameterEcoModePossible` | Eco mode available (1) or not (0) |
 | 35 | fabNumber | `parameterFabricationNumber` | Fabrication number |
@@ -398,6 +398,28 @@ is slot *p* below for *p* < 2 and *p* + 1 from 2 on (87 slots).
 
 The stove's response is capped at **88 slots** (0–87): registering more names is accepted
 but slots 88 and above never come back (tested live up to 150 names).
+
+### Main state and sub-state
+
+The stove runs one handler per main state and keeps its step in the sub-state (read in firmware
+2.28 and 2.29; the firmware's own messages call the first byte the "main state"). On these two
+versions the main states with a handler are `1`, `2`, `3`, `4`, `5`, `6`, `11`, `13`, `14`, `16`, `20`
+and `21`; `0` does nothing; any other value makes the stove print "unknown main state" and go to
+burn off (`6`).
+
+Sub-states while heating (main state `4`):
+
+| Sub-state | Meaning | Status |
+|---|---|---|
+| `0` | Start of heating: the starting power is applied | read in firmware |
+| `1` | The wanted power is applied again | read in firmware |
+| `2` | Moving the power towards the wanted one, one step at a time | read in firmware; seen: each short return from `3` to `2` comes with a change of `stageCur` by one step |
+| `3` | Heating at the wanted power; back to `2` as soon as the wanted power changes (in comfort mode the stove changes it by itself, following the room temperature) | read in firmware, seen |
+| `4`, `5` | Firmware 2.28 only: a phase at full power at the start of heating (`4` sets it, `5` holds it, then `1`) | read in firmware 2.28, not seen |
+
+Firmware 2.29 enters heating at sub-state `0`; 2.28 enters it at `4`. Other sub-states seen on a
+stove on 2.29, not read in firmware: ignition (`2`) goes through `5`, `6`, then `8` and `9`
+alternating; flame start (`3`) through `1`, then `2`; grate cleaning (`5`) uses `1`.
 
 ### Known Stove Models (`sensors[36]` / `model`)
 
@@ -630,8 +652,28 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 | `092` | Power level of the comfort mode | 1 … 4 | read in firmware, not tried |
 | `091` | Room sensor offset | never written | read only as `0`; probably tenths of a degree, not proven |
 
-The codes `034` … `064`, `082` … `087`, `090` and the texts `900` … `917` (versions, the
-stove clock) are read in turn and logged; their meaning is not mapped.
+### Identity and counters
+
+These codes read the same fields of the stove's stored configuration, at the same places
+and with the same sizes, as the values of the same name on firmware 2.27 (read in
+firmware). On a SUMO on firmware 2.25 the model, the versions and the four counters matched its Info
+menu, and on a SUMO on firmware 2.24
+the user reported the same (issue #162).
+
+| Code | Value |
+|---|---|
+| `034` | `fabNumber` (make) |
+| `035` | `model` (12 on a SUMO) |
+| `038` / `039` | `appVerBoard` / `tftVersion`, versions of the mainboard and of the display (225 for 2.25) |
+| `041` | `pelletHours`, hours of heating with pellets |
+| `043` | `pelletsTotal`, pellets burnt, kg |
+| `044` | `ignitionCount`, ignitions |
+| `045` | `serviceCountdown`, kg left until the service; computed by the stove from three stored values (read in firmware, not seen on a 2.25 stove yet) |
+| `046` | `onOffCycles`, on / off cycles |
+
+The codes `036`, `037`, `040`, `042`, `047` … `064`, `082` … `087`, `090` and the
+texts `900` … `917` (versions, the stove clock) are read in turn and logged; their meaning
+is not mapped.
 
 **Start.** The start path of the stove does not look at its error word: it sets its "on"
 flag first and only then checks, and with an error it clears the flag again and goes to
