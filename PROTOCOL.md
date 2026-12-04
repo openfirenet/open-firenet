@@ -658,26 +658,26 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 | `002` | Error word, see [Error / warning bitmasks](#firmware-225) | read in firmware |
 | `003` | Warning word: `1` room sensor signal lost, `2` pellet lid open | read in firmware; `2` seen together with `016` = `0` |
 | `016` | Pellet lid: `1` closed, `0` open (the stove stops the auger and the ignition element while it is open) | read in firmware; seen changing with `003` |
-| `017` | External request: a start only goes on to ignition while it is `1`; at `0` during operation the stove goes out | read in firmware |
+| `017` | External request: a start only goes on to ignition while it is `1`; at `0` during operation the stove goes out | read in firmware; seen `1` while the stove's Inputs page showed "Ext. Anforderung" on |
 | `004` | A state word (0 at rest) | not identified |
 | `005` | Auger, per mille | by comparison, not proven |
 | `007` | Flue fan, measured | by comparison, not proven |
 | `019` | Auger current | by comparison, not proven |
 | `029` | Digital input | not identified |
-| `047` … `064` | Error counters, see below | read in firmware |
+| `047` … `064` | Error counters, see below | read in firmware; seen equal to the stove's error counters |
 
 ### Settings
 
 | Code | Meaning | Values written | Status |
 |---|---|---|---|
-| `023` | On / off | `0` stop, `1` start | stop: seen. **Start: not tried on a stove** |
+| `023` | On / off | `0` stop, `1` start | seen (after a start the stove began its start sequence; stopped before ignition) |
 | `024` | Mode | `0` manual, `1` automatic, `2` comfort | seen |
 | `025` | Power of the manual mode, % | 30 … 100, steps of 5 | seen |
 | `026` | Room set point (comfort mode) | 14 … 28 °C | seen |
 | `080` | Weekly schedule on / off | `0` / `1` | seen |
 | `065` … `078` | Weekly schedule, see below | 0 … 1440 minutes | seen |
-| `081` | Reduced (setback) set point | 12 … 22 °C, at least 2 below `026` (the stove keeps that gap itself) | read in firmware, not tried |
-| `088` / `089` | Frost protection on / off, switch-on temperature | `0` / `1`; 4 … 10 °C | read in firmware, not tried |
+| `081` | Reduced (setback) set point | 12 … 22 °C, at least 2 below `026` (the stove keeps that gap itself) | seen |
+| `088` / `089` | Frost protection on / off, switch-on temperature | `0` / `1`; 4 … 10 °C | `088` seen; `089` read in firmware, not tried |
 | `092` | Power level of the comfort mode | 1 … 4 | read in firmware, not tried |
 | `091` | Room sensor offset | never written | read only as `0`; probably tenths of a degree, not proven |
 
@@ -701,7 +701,7 @@ the user reported the same (issue #162).
 | `046` | `onOffCycles`, on / off cycles |
 
 **Error counters.** `047` … `064` are the stove's error counters, published as `errCount047` … `errCount064`
-(read in firmware): `047` no pellets, `048` pellet lid open, `050` not ignited, `051` grate, `052` flame
+(read in firmware; on a SUMO the values of `047`, `048`, `050`, `059` and `060` matched its error counters menu, issue #162): `047` no pellets, `048` pellet lid open, `050` not ignited, `051` grate, `052` flame
 sensor, `053` auger motor defect, `055` auger motor blocked, `059` flue fan, `060` not enough low pressure, `062` auger
 motor communication. The others are not named. They do not follow the order of the `errCount` of the other firmware
 versions.
