@@ -2306,15 +2306,25 @@ void loop() {
         g_link->pollControls();
       }
     } else {
-      // V3 (DOMO V2.29+) : enregistrement préalable des sentinelles
-      static bool controlsRegistered = false;
-      if (g_link->model().sensors_pos.size() < 50) {
-        // Phase 1 : enregistrer la table complète de 53 capteurs dans le poêle
+      // V3 (DOMO V2.29+) : enregistrement préalable des sentinelles. The link clears both registrations at each new
+      // handshake: a DOMO that reset its link has empty name tables and posts nothing until they come again.
+      // The stove posts 8 sensors at every cycle and all the others only every 30 cycles (about a minute); while it
+      // burns, the full list is asked for every 10 s (a GET_SENSORS frame restarts that count), so that the flame
+      // temperature, the fans and the auger follow the ignition and the burn-off.
+      static uint32_t lastFullList = 0;
+      const auto& lm = g_link->model();
+      const char* bName; const char* bLabel; bool burning;
+      mainStateNames(sensorValue(lm, "mainState", 1), sensorValue(lm, "subState", 0), sensorValue(lm, "flame", 0), bName, bLabel, burning);
+      if (!g_link->domoSensorsRegistered()) {
+        // Phase 1 : enregistrer la table complète des capteurs dans le poêle
         g_link->pollSensors(SENSOR_NAMES);
-      } else if (!controlsRegistered) {
+        lastFullList = millis();
+      } else if (!g_link->domoControlsRegistered()) {
         // Phase 2 : enregistrer la table des controls
         g_link->pollControls(CONTROL_NAMES);
-        controlsRegistered = true;
+      } else if (burning && millis() - lastFullList >= 10000) {
+        g_link->pollSensors(SENSOR_NAMES);
+        lastFullList = millis();
       } else {
         // Phase 3 : routine d'interrogation cadencée
         g_link->requestStatus();
