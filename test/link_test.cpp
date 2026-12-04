@@ -809,6 +809,44 @@ int main(){
        w.find("GET_WIFI_VERSION_GET_CDCDEVICE_VERSION") != std::string::npos);
   }
 
+  // DOMO / 2.28 flow: named posts kept in place, registrations cleared at every new handshake, UNFINISHED re-links.
+  {
+    std::string w; uint32_t c = 1000;
+    DongleLink l([&](const uint8_t* d, size_t n) { w.append((const char*)d, n); }, [&]() { return c; });
+    auto rx = [&](const std::string& f) { for (char ch : f) l.onByte(ch); c += 60; l.poll(); };
+    auto drainL = [&]() { for (int i = 0; i < 64 && !l.txIdle(); i++) { c += DongleLink::TX_GAP_MS; l.poll(); } };
+    l.poll(); drainL();
+    rx("GET_CDCDEVICE_VERSION_FINISHED");
+    CH("domo: acknowledged", l.model().version_ack && l.model().version_profile == DongleLink::DETECT_V3);
+    CH("domo: nothing registered yet", !l.domoSensorsRegistered() && !l.domoControlsRegistered());
+    l.pollSensors({"roomTemp"}); drainL();
+    std::string full = "POST_SENSORS=0; ";
+    for (int i = 0; i < 88; i++) { full += sensName(i, 1); full += "=" + std::to_string(i) + "; "; }
+    rx(full);
+    CH("domo: a full named list completes the sensor registration", l.domoSensorsRegistered() && l.model().sensors_pos.size() == 88);
+    l.pollControls({"onOff"}); drainL();
+    CH("domo: controls registered", l.domoControlsRegistered());
+    rx("POST_SENSORS=0; roomTemp=191; ");
+    CH("domo: a short post updates in place", l.model().sensors_pos.size() == 88 && l.model().sensors_pos[0] == 191 &&
+       l.model().sensors.at("roomTemp") == 191 && l.model().sensors_pos[1] == 1 && l.domoSensorsRegistered());
+    rx("POST_SENSORS=0; flame=250; mainState=4; ");
+    CH("domo: several changed values at their own index", l.model().sensors_pos[1] == 250 &&
+       l.model().sensors_pos[sensIndexByName("mainState")] == 4 && l.model().sensors_pos.size() == 88);
+    w.clear();
+    rx("GET_CDCDEVICE_VERSION_UNFINISHED");
+    drainL();
+    CH("domo: UNFINISHED after the ack starts the handshake again", !l.model().version_ack && l.model().link_losses == 1 &&
+       w.find("GET_CDCDEVICE3_VERSION=0; ") != std::string::npos);
+    CH("domo: the registrations are cleared for the new handshake", !l.domoSensorsRegistered() && !l.domoControlsRegistered());
+    CH("domo: the last values stay known meanwhile", l.model().sensors.at("roomTemp") == 191);
+    w.clear();
+    rx("GET_CDCDEVICE_VERSION_UNFINISHED");
+    drainL();
+    CH("domo: UNFINISHED before the ack is ignored", w.empty() && l.model().link_losses == 1);
+    rx("GET_CDCDEVICE_VERSION_FINISHED");
+    CH("domo: acknowledged again", l.model().version_ack);
+  }
+
   std::cout << ok << " ok, " << ko << " failures\n";
   return ko ? 1 : 0;
 }

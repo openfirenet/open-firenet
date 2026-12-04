@@ -165,11 +165,10 @@ public:
   // read on a real RIKA SONO 2.28 (issue #4, darkranger555, 2026-09-30): sent the CDC dialect with a hex ssid
   // and protocol="3" (the DOMO format) after the earlier fix already added the early status request, and the
   // stove still never answered, then reset the session -- so the DOMO wire format itself was the remaining
-  // problem, not just its timing. A 2.28 now gets the exact same status format as V1 (FIRENET dialect, plain
-  // ssid, protocol="1"), which is also what its own historical key used for the version frame (FINDINGS "the
-  // official frame for the INDUO II 2.28 era is GET_WIFI_VERSION_GET_CDCDEVICE_VERSION=0; ... DT=1;"). UNTESTED:
-  // this is the next thing to confirm on real hardware, not proven by disassembly (2.28's status handler was
-  // never fully read, only its recognized command keywords).
+  // problem, not just its timing. The FIRENET dialect tried next for the 2.28 was a regression: a real LIVO 2.28
+  // works with the DOMO format (field data 2026-10-02, it echoes the pushed status). So dt() is 3 for a 2.28 too and
+  // pushStatus() sends it the DOMO format (GET_CDCDEVICE_STATUS header, hex ssid, protocol "3", 3 more update
+  // fields), although its version frame says DT=1.
   int dt() const { return model_.version_profile == DETECT_V1 ? 1 : 3; }
   // FIRENET dialect (status header, plain ssid, protocol "1", names registered once): 2.26 / 2.27 only.
   bool induoDialect() const { return model_.version_profile == DETECT_V1; }
@@ -191,6 +190,8 @@ public:
   void sendVersion() {
     v1_sensors_registered_ = false;         // the stove forgets nothing on its side, but the link restarted: register again
     v1_controls_registered_ = false;
+    domo_sensors_registered_ = false;       // a DOMO that reset its link has empty name tables (it posts nothing until
+    domo_controls_registered_ = false;      // GET_SENSORS / GET_CONTROLS come again, read in the 2.29 code)
     if (!model_.version_ack) maybeAdvanceStage();
     const VersionProfile& p = stageProfile(detect_stage_);
     char b[96];
@@ -329,8 +330,14 @@ public:
       sendRevision();
       transferCompleted();
       transferCompleted();
+      if (!names.empty()) domo_controls_registered_ = true;
     }
   }
+  // DOMO / 2.28 flow (open-firenet.ino): the sensor names are registered until the stove has answered with a full list
+  // (at least DOMO_FULL_LIST named records), the control names once; both again after every new handshake.
+  static const int DOMO_FULL_LIST = 50;
+  bool domoSensorsRegistered() const { return domo_sensors_registered_; }
+  bool domoControlsRegistered() const { return domo_controls_registered_; }
   // §13.2 : applique un jeu COMPLET de controls ordonné par position matérielle (§13).
   void applyControls(const std::vector<std::pair<std::string,long>>& full) {
     // drainer d'éventuels POST en attente avant de commander
@@ -740,12 +747,29 @@ private:
     last_tx_ms_ = now_();
   }
 
+  // Link lost: forget the handshake and start it again. Re-detection starts at the family that just worked (fast
+  // reacquire) rather than the full cycle, falling back to DOMO/V3 first only on the very first handshake of the
+  // session. sendVersion() also clears the registration flags, so the names are registered again once acknowledged.
+  void relink() {
+    if (model_.version_ack) model_.link_losses++;
+    model_.version_ack = false;
+    model_.controls_synced = false;
+    model_.version_profile = -1;
+    post_ack_probe_streak_ = 0;
+    detect_stage_ = last_good_stage_ >= 0 ? last_good_stage_ : DETECT_V3;
+    stage_start_ms_ = now_();
+    txq_.clear();
+    sendVersion();
+    last_tx_ms_ = 0;
+    version_sent_ = true; last_version_ms_ = now_();    // the following "0"s are answered at the retry pace
+  }
+
   void dispatch(const std::string& buf) {
     model_.frames_in++;
     if (dbg_) dbg_("rx", buf);
     // toute trame de commande connue clôt un dump positionnel en cours ; seules
     // les continuations "=val" (isContinuation) le prolongent (traité plus bas).
-    if (!isContinuation(buf)) pending_pos_ = nullptr;
+    if (!isContinuation(buf)) { pending_pos_ = nullptr; pending_named_ = false; }
     std::string clean = trim(buf);
     bool looksLikeProbe = (clean == "3" || clean == "0" || buf.find('\x16') != std::string::npos ||
                            (buf.find('\x02') != std::string::npos && buf.find('0') != std::string::npos));
@@ -778,7 +802,14 @@ private:
       }
       return;
     }
-    if (buf.find("GET_CDCDEVICE_VERSION_UNFINISHED") != std::string::npos) return;
+    // A DOMO 2.29 answers a status frame with GET_CDCDEVICE_VERSION_UNFINISHED when it has no version handshake on
+    // record (its link was reset while the USB stayed powered), and from then on it stops sending its 0x16 probes, so
+    // nothing else would restart the handshake: the bridge kept polling a stove that ignored it (read in the 2.29
+    // code; the official key resets its link on this reply). Before the acknowledgement the reply is ignored as before.
+    if (buf.find("GET_CDCDEVICE_VERSION_UNFINISHED") != std::string::npos) {
+      if (model_.version_ack) relink();
+      return;
+    }
     if (!model_.version_ack && looksLikeProbe) {
       // A bare "0" (no SYN byte) is answered at most once per VERSION_RETRY_MS: the stove answers "0" to every
       // probe it refuses, and answering each one at once made about 20 probes per second (SONO 2.28, issue #4).
@@ -794,19 +825,7 @@ private:
     // after ~99 loop passes without any received byte it sends 02, 30, 03 once (three one-byte transfers)
     // and discards whatever it receives meanwhile. So seeing it means the stove is in that update state.
     if (clean == "0" || (buf.find('\x02') != std::string::npos && buf.find('0') != std::string::npos)) {
-      if (model_.version_ack) model_.link_losses++;
-      model_.version_ack = false;
-      model_.controls_synced = false;
-      model_.version_profile = -1;
-      post_ack_probe_streak_ = 0;
-      // Re-detection: start at the family that just worked (fast reacquire) rather than the full cycle,
-      // falling back to DOMO/V3 first only on the very first handshake of the session.
-      detect_stage_ = last_good_stage_ >= 0 ? last_good_stage_ : DETECT_V3;
-      stage_start_ms_ = now_();
-      txq_.clear();
-      sendVersion();
-      last_tx_ms_ = 0;
-      version_sent_ = true; last_version_ms_ = now_();    // the following "0"s are answered at the retry pace
+      relink();
       return;
     }
     // Post-handshake probe recovery (issue #4): the stove kept "acknowledging"
@@ -814,18 +833,7 @@ private:
     // reset version_ack, so the link stayed stuck polling forever with all
     // sensors reading 0. Re-arm the handshake after a short streak instead.
     if (model_.version_ack && looksLikeProbe) {
-      if (++post_ack_probe_streak_ >= POST_ACK_PROBE_RESET_THRESHOLD) {
-        model_.link_losses++;
-        model_.version_ack = false;
-        model_.controls_synced = false;
-        model_.version_profile = -1;
-        post_ack_probe_streak_ = 0;
-        detect_stage_ = last_good_stage_ >= 0 ? last_good_stage_ : DETECT_V3;
-        stage_start_ms_ = now_();
-        txq_.clear();
-        sendVersion();
-        last_tx_ms_ = 0;
-      }
+      if (++post_ack_probe_streak_ >= POST_ACK_PROBE_RESET_THRESHOLD) relink();
       return;
     }
     post_ack_probe_streak_ = 0;   // any real frame below => link is healthy again
@@ -878,13 +886,28 @@ private:
         pending_pos_ = nullptr;
         parseV1Named(afterHeader(buf), sensIndexByName, model_.sensors_pos, model_.sensors); postSensors(); return;
       }
+      // DOMO / 2.28 with names registered: the stove posts "name=value; " pairs, all of them after a GET_SENSORS
+      // and then only the ones that changed (read in the 2.29 code, seen on a DOMO). They are stored in place by
+      // name. Clearing the list on each of these short posts left sensors_pos with one value, and made the firmware
+      // register all the names again at the next cycle. Unnamed "=value" dumps keep the positional path.
+      const std::string body = afterHeader(buf);
+      named_in_post_ = 0;
+      if (parseNamedInPlace(body) > 0) { pending_named_ = true; postSensors(); return; }
       model_.sensors_pos.clear(); pending_pos_ = &model_.sensors_pos;
-      parseBody(afterHeader(buf), &model_.sensors, model_.sensors_pos); postSensors(); return; }
+      parseBody(body, &model_.sensors, model_.sensors_pos);
+      if ((int)model_.sensors_pos.size() >= DOMO_FULL_LIST) domo_sensors_registered_ = true;
+      postSensors(); return; }
     // Trame de continuation d'un dump positionnel (§8.5) : le poêle peut étaler
     // les valeurs "=val" sur plusieurs trames séparées par un silence. On les
     // accumule tant qu'aucune commande connue n'arrive.
-    if (pending_pos_ && isContinuation(buf)) { parseBody(buf, nullptr, *pending_pos_); return; }
+    if (pending_named_ && isContinuation(buf)) { parseNamedInPlace(buf); return; }
+    if (pending_pos_ && isContinuation(buf)) {
+      parseBody(buf, nullptr, *pending_pos_);
+      if (pending_pos_ == &model_.sensors_pos && (int)model_.sensors_pos.size() >= DOMO_FULL_LIST) domo_sensors_registered_ = true;
+      return;
+    }
     pending_pos_ = nullptr;
+    pending_named_ = false;
   }
   // corps d'une trame POST_* : tout ce qui suit le premier ';' (retire l'en-tête).
   static std::string afterHeader(const std::string& buf) {
@@ -964,6 +987,34 @@ private:
     }
     return n;
   }
+  // DOMO / 2.28 POST_SENSORS: "name=value; " pairs stored by name, and at the DOMO index of the name in sensors_pos
+  // (a name the bridge does not know is kept by name only). Returns the number of named pairs of this frame; once
+  // the frames of one post hold DOMO_FULL_LIST known names, the registration is complete.
+  int parseNamedInPlace(const std::string& body) {
+    int named = 0;
+    size_t i = 0;
+    while (i < body.size()) {
+      size_t sc = body.find(';', i); if (sc == std::string::npos) sc = body.size();
+      std::string item = body.substr(i, sc - i);
+      size_t eq = item.find('=');
+      if (eq != std::string::npos) {
+        std::string name = trim(item.substr(0, eq));
+        if (!name.empty()) {
+          long v = strtol(trim(item.substr(eq + 1)).c_str(), nullptr, 10);
+          model_.sensors[name] = v;
+          named++;
+          int idx = sensIndexByName(name);
+          if (idx >= 0 && idx < 128) {
+            if ((int)model_.sensors_pos.size() <= idx) model_.sensors_pos.resize(idx + 1, 0);
+            model_.sensors_pos[idx] = v;
+            if (++named_in_post_ >= DOMO_FULL_LIST) domo_sensors_registered_ = true;
+          }
+        }
+      }
+      i = sc + 1;
+    }
+    return named;
+  }
   void postSensors() { /* hook : le firmware relit model().sensors après un cycle */ }
   static std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \r\n\t\x02\x03");
@@ -974,6 +1025,10 @@ private:
   TxFn tx_; NowFn now_;
   bool v1_sensors_registered_ = false;      // names of GET_SENSORS sent since the last version handshake
   bool v1_controls_registered_ = false;     // names of GET_CONTROLS sent since the last version handshake or command
+  bool domo_sensors_registered_ = false;    // DOMO: a full named POST_SENSORS came back since the last version handshake
+  bool domo_controls_registered_ = false;   // DOMO: names of GET_CONTROLS sent since the last version handshake
+  bool pending_named_ = false;              // DOMO: a named POST_SENSORS may go on in a continuation frame
+  int named_in_post_ = 0;                   // DOMO: named records of the POST_SENSORS being received
   StoveModel model_;
   std::string rx_;
   uint32_t tx_gap_ms_ = TX_GAP_MS;

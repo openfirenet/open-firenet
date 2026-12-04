@@ -55,7 +55,8 @@ Rules read in the stove firmware, and why the order matters:
   not mean the frame was accepted.
 - 2.26 / 2.27 accept only `APP=111`, 2.28 only `APP=112` (or `APP=1` with `DT=2`); any
   other value sends the stove into its "offline update" state (screen "Firenet UPDATE",
-  replies `02 30 03` to everything). 2.29 does not reject on `BL`/`APP`/`REV`.
+  replies `02 30 03` to everything). 2.29 checks `APP` too: `APP=201` with `DT=3`, or
+  `APP=112` with `DT=1`; any other value makes it ask for an update of the key.
 - 2.26 / 2.27 know no `GET_CDCDEVICE*` command at all: the 2.28 frame (no
   `GET_WIFI_VERSION` in it) falls through their command decoder without effect.
 - 2.28 recognises both `GET_WIFI_VERSION=0` and `GET_CDCDEVICE_VERSION`: it must get the
@@ -117,13 +118,15 @@ Sent in both `POST_CDCDEVICE_STATUS` (stove → dongle) and `GET_CDCDEVICE_STATU
 | 17 | wpa2 | `` | WiFi password (plaintext) |
 | 18 | ip | `` | dongle IP |
 | 19 | mac | `` | dongle MAC |
-| 20 | cdc_device | `1` | `1` |
+| 20 | update_dialogue | `0` | `1` once the stove accepted the version (`2` when it asks for an update) |
 
 > [!TIP]
 > In Open Firenet, field 17 (`wpa2`) is automatically sanitized to `********` by `sanitizeForLog()` before being emitted to debug logs, the Web UI console, or Serial output, preventing accidental exposure of private WiFi credentials when sharing diagnostic traces.
 
-`GET_CDCDEVICE_STATUS` (dongle → stove) has 3 extra OTA fields (`0\n0\n0\n`) after
-field 20. `POST_CDCDEVICE_STATUS` (stove → dongle) is terminated with `-------\n`.
+On firmware 2.29, field 20 is only sent with `DT=3`. `GET_CDCDEVICE_STATUS` (dongle → stove)
+can carry 3 more update fields after it (`ota_update_revision`, `ota_update_progress`,
+`ota_update_error`). `POST_CDCDEVICE_STATUS` (stove → dongle) ends with field 20: there is no
+`-------` line on the wire (that line belongs to the stove's own debug output).
 
 **`symbol` values** — the WiFi icon shown on the stove panel:
 
@@ -133,10 +136,11 @@ field 20. `POST_CDCDEVICE_STATUS` (stove → dongle) is terminated with `-------
 | 5 | WiFi disconnected / provisioning (grey + red cross) |
 | 7 | WiFi scan complete — triggers the network-list display on the panel |
 
-Note: `initialised` and `symbol` are recomputed by the stove according to its own view
-of the connection; pushing `symbol=4` / `initialised=1` does not by itself make the
-stove report “connected”. It does, however, adopt values such as `rssi`, `ssid` and
-`wpa2` from what the dongle pushes.
+Note (firmware 2.29): the panel shows `symbol` as the dongle pushed it, and the Wi-Fi as
+on when both `on_off` and `initialised` are `1`. The stove only rewrites `symbol` itself
+while it is `0`, `5` or `6` (to `5`, `6` or `7`, from its own Wi-Fi settings); a value
+from `1` to `4` pushed by the dongle stays. It also adopts `rssi`, `ssid` and `wpa2` from
+what the dongle pushes.
 
 ---
 
@@ -207,7 +211,7 @@ may lag what was just written.
 |---|---|---|---|
 | 0 | revision | — | stove config revision |
 | 1 | onOff | 0 / 1 | 0 = off, 1 = on |
-| 2 | mode | 0–3 | 0 = Manual, 1 = Auto/thermostat, 2 = Comfort, 3 = Setback |
+| 2 | mode | 0–2 | 0 = Manual, 1 = Auto/thermostat, 2 = Comfort (the stove refuses 3 and more) |
 | 3 | targetStage | 30–100 | heating power, % |
 | 4 | roomTarget | 140–280 | room target ×10 (210 = 21.0 °C) |
 | 5 | bakeTarget | 130–340 | bake target temperature, °C (DOMO BACK model 23) — official `bakeTemperature` |
