@@ -717,6 +717,7 @@ components:
           description: "Protocol variant the stove answered: `V3` (firmware 2.29), `V28` (2.28), `V1` (2.26 / 2.27)"
         generation: { type: integer }
         schedule_slots_per_day: { type: integer, description: "How many heating time slots a day the stove takes: 2, or 1 for a stove with firmware 2.25" }
+        numeric_link: { type: boolean, description: "True for a stove with firmware 2.25 or older, linked through its numeric codes. Its `error_code` has its own bit layout, see PROTOCOL.md" }
         usb:
           type: object
           description: USB link diagnostics

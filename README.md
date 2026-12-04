@@ -310,7 +310,7 @@ What matters is the **mainboard firmware version** of the stove (menu Info on th
 | **2.29** (e.g. DOMO, DOMO BACK, PRIMO MULTIAIR, SUMO) | ✅ Supported | All values and settings. A SUMO can be on 2.25 or on 2.29: check its menu Info ([#145](https://github.com/openfirenet/open-firenet/issues/145)) |
 | **2.28** (e.g. LIVO, INDUO II, SONO) | ✅ Supported | All values and settings, MultiAir included (no baking oven on these stoves) |
 | **2.26 / 2.27** (e.g. INDUO) | ✅ Supported | All values and settings (no MultiAir / baking oven on these stoves) |
-| **2.25** (e.g. SUMO) | ⚠️ Partial | Early support (bridge firmware 4.9 or later): the bridge reads the state, temperatures, inputs, stove model and version, and the counters (pellets burnt, hours, ignitions), and sets the mode, the manual power, the room set point, the reduced set point, the frost protection, the comfort power level and the weekly schedule (one time range a day, no per-day switch), and starts and stops the stove. Tried on one stove: the mode, the manual power, the room set point, the stop and the weekly schedule. **Not tried on a stove:** the start and the other settings. Room temperature in whole degrees. Please send the diagnostic file if you try it. Protocol notes in [PROTOCOL.md](PROTOCOL.md) |
+| **2.25** (e.g. SUMO) | ⚠️ Partial | Early support (bridge firmware 4.9 or later): the bridge reads the state, temperatures, inputs (pellet lid, external request), warnings and errors, stove model and version, and the counters (pellets burnt, hours, ignitions, errors), and sets the mode, the manual power, the room set point, the reduced set point, the frost protection, the comfort power level and the weekly schedule (one time range a day, no per-day switch), and starts and stops the stove. Tried on one stove: the mode, the manual power, the room set point, the stop and the weekly schedule. **Not tried on a stove:** the start and the other settings. Room temperature in whole degrees. Please send the diagnostic file if you try it. Protocol notes in [PROTOCOL.md](PROTOCOL.md) |
 | **Older than 2.25** | ❌ Not supported | No support is planned: have the stove's mainboard updated to 2.25 or later |
 
 ### ANIMO stoves
@@ -458,9 +458,10 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
 ```
 
 - `room_temperature` is `null` and `room_sensor_connected` is `false` when no RIKA room sensor is connected.
-- `external_request` is the stove's external request input (the contact a room thermostat or an interlock is wired to), as the stove reports it. Over MQTT it is `openfirenet/sensors/external_request`. It is `null` on firmware 2.25, where that input is not identified yet.
+- `external_request` is the stove's external request input (the contact a room thermostat or an interlock is wired to), as the stove reports it. Over MQTT it is `openfirenet/sensors/external_request`. On firmware 2.25 it is read from the stove's code `017`.
 - `stove.model`, `stove.model_name`, `stove.brand`, `stove.mainboard_version` and `stove.firmware_build` are `null` until the stove has sent them (the bridge is not linked yet).
 - `usb.host_connected` is `true` once a USB host (the stove) has detected the bridge on the board's native USB port, and `usb.rx_bytes` counts the bytes received from the stove since boot. `false` / `0` usually means the stove is plugged into the wrong port of the board (UART / COM), a charge-only cable, or a stove that is off.
+- `numeric_link` is `true` for a stove on firmware 2.25 or older, which speaks numeric frames. Its `error_code` has its own bit layout ([PROTOCOL.md](PROTOCOL.md)).
 - `version_frame` tells which protocol variant the stove answered: `V3` (firmware 2.29), `V28` (2.28), `V1` (2.26 / 2.27). It is `?` as long as no text version frame was acknowledged, which is the case of a stove on firmware 2.25 (it speaks numeric frames, see [PROTOCOL.md](PROTOCOL.md)).
 - `raw_sensors` holds every value reported by the stove under its name; the names follow the official RIKA ones (`statusWarning`, `airFlaps`, `errCount0`...), see [PROTOCOL.md](PROTOCOL.md).
 

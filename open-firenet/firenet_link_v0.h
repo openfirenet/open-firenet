@@ -58,6 +58,8 @@ inline bool startAllowed(long errMask, long mainState, long subState, long onOff
 //   092 power level of the comfort mode: 1..4 (the range of the stove display, "Leistungsbedarf").
 // Returns an empty string for any other code or value (091, the room sensor offset, is read but not written: it was only ever
 // read as 0, so its meaning is not proven).
+// Never add 027, 028, 029 or 032 here: the stove takes them as writes of its main state, its sub state, an output not identified
+// and the ignition element, past its own sequence (read in the stove's code). This function is the only way a write frame is built.
 inline std::string writeFrame(int code, long value) {
   bool ok = false;
   switch (code) {
@@ -115,9 +117,10 @@ public:
   static constexpr uint32_t READ_GAP_MS = 250;    // the stove answers in about 40 ms (issue #110 logs); 1500 was a cautious first value
   static constexpr int ROUNDS = 10;             // all codes per round (about 6 s), then stop until the next 0x16 when nothing ever answered
   // Live codes, read in every cycle. From the stove's own application (SUMO 2.25 disassembly) and from what it answered on a stove
-  // (issue #110): 001 = flame temperature and 000 = room temperature (integers), 012 = grate contact (very probable), 016/017 = external
-  // request and pressure switch, 027/028 = main state and sub state, 005 = auger in per mille, 019 = auger current, 007 = flue fan.
-  // 013, 029 and 032 are digital inputs not identified yet; 002 to 004 are error values (0 at rest).
+  // (issue #110): 001 = flame temperature and 000 = room temperature (integers), 012 = pressure switch, 013 = grate contact,
+  // 016 = pellet lid, 017 = external request, 032 = ignition element, 027/028 = main state and sub state, 005 = auger in per mille,
+  // 019 = auger current, 007 = flue fan. 029 is a digital input not identified yet; 002 / 003 are the error and warning words, 004 a
+  // state word (all 0 at rest). See firenet_v0_map.h.
   static constexpr int CODE_COUNT = 16;
   static constexpr int CODES[CODE_COUNT] = {27, 28, 1, 0, 12, 13, 16, 17, 29, 32, 2, 3, 4, 5, 7, 19};
   // Settings and texts of the stove, read a few at a time after the live codes, from the first to the last and again (they do not

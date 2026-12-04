@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### New
+- Stoves with firmware 2.25 and older: the page now names the stove's errors (no pellets, not ignited, flame sensor defect, not enough low pressure, ...) instead of showing a number, and shows the banner when the pellet lid is open. The external request input (`external_request`), the active warnings (`warning_code`) and the stove's error counters (in the raw values) are now read too. The API tells these stoves apart with `numeric_link`.
+
+### Fixes
+- Stoves with firmware 2.25 and older without a room sensor: the room temperature was shown as 1024 °C. It is now shown as unavailable, as on the other firmware versions.
+
 ## v5.3.0 (2026-12-02)
 
 ### New
