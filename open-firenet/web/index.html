@@ -1192,16 +1192,16 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
           </div>
         </div>
 
-        <!-- Room Temperature Offset Calibration -->
+        <!-- Thermostat: room temperature offset, and the power level (official RoomPowerRequest, 1 to 4) once the stove has sent it -->
         <div class="fan-card" id="offsetCard" style="padding:16px">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <div style="display:flex;align-items:center;gap:8px;font-weight:700">
-              <span class="ic-slot" data-ic="thermometer"></span> <span id="lblOffsetSubTitle">Calibrage sonde ambiance</span>
+              <span class="ic-slot" data-ic="thermometer"></span> <span id="lblThermostatTitle">Thermostat</span>
             </div>
           </div>
           <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px">
             <div style="display:flex;justify-content:space-between;align-items:baseline">
-              <span id="lblOffsetDesc" style="font-size:0.85rem;color:var(--text-dim);font-weight:600">Décalage appliqué</span>
+              <span id="lblOffsetSubTitle" style="font-size:0.85rem;color:var(--text-dim);font-weight:600">Correction température ambiante</span>
               <span class="val" style="font-size:1.2rem;font-weight:700"><span id="roomOffsetVal">0.0</span> <small style="font-size:0.85rem;color:var(--text-muted)">°C</small></span>
             </div>
             <div class="slider-row">
@@ -1210,6 +1210,18 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
               <button class="btn-step" type="button" onclick="stepSlider('roomOffsetRange', 1)">+</button>
             </div>
             <button class="btn-apply" id="btnApplyRoomOffset" onclick="applyRoomOffset()" disabled>Valider</button>
+          </div>
+          <div id="powerLevelRow" style="margin-top:18px;display:none;flex-direction:column;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:baseline">
+              <span id="lblPowerLevelDesc" style="font-size:0.85rem;color:var(--text-dim);font-weight:600">Niveau de puissance (1 à 4)</span>
+              <span class="val" style="font-size:1.2rem;font-weight:700"><span id="powerLevelVal">3</span></span>
+            </div>
+            <div class="slider-row">
+              <button class="btn-step" type="button" onclick="stepSlider('powerLevelRange', -1)">−</button>
+              <input type="range" id="powerLevelRange" min="1" max="4" step="1" value="3" oninput="onPowerLevelInput(this.value)">
+              <button class="btn-step" type="button" onclick="stepSlider('powerLevelRange', 1)">+</button>
+            </div>
+            <button class="btn-apply" id="btnApplyPowerLevel" onclick="applyPowerLevel()" disabled>Valider</button>
           </div>
         </div>
 
@@ -1721,7 +1733,8 @@ const I18N = {
     bakeTemp: "Température du four",
     offsetTitle: "CALIBRAGE SONDE D'AMBIANCE",
     offsetSubTitle: "Correction température ambiante",
-    offsetDesc: "Décalage appliqué",
+    thermostatTitle: "Thermostat",
+    powerLevelDesc: "Niveau de puissance (1 à 4)",
     pageStove: "Poêle",
     pageBridge: "Clé",
     pageDiag: "Diagnostic",
@@ -2093,7 +2106,8 @@ const I18N = {
     bakeTemp: "Oven temperature",
     offsetTitle: "ROOM SENSOR CALIBRATION",
     offsetSubTitle: "Room temperature offset",
-    offsetDesc: "Applied calibration offset",
+    thermostatTitle: "Thermostat",
+    powerLevelDesc: "Power level (1 to 4)",
     pageStove: "Stove",
     pageBridge: "Bridge",
     pageDiag: "Diagnostics",
@@ -2465,7 +2479,8 @@ const I18N = {
     "bakeTemp": "Temperatura del forno",
     "offsetTitle": "CALIBRAZIONE SENSORE AMBIENTE",
     "offsetSubTitle": "Correzione della temperatura ambiente",
-    "offsetDesc": "Correzione di calibrazione applicata",
+    "thermostatTitle": "Termostato",
+    "powerLevelDesc": "Livello di potenza (da 1 a 4)",
     "pageStove": "Stufa",
     "pageBridge": "Bridge",
     "pageDiag": "Diagnostica",
@@ -2897,7 +2912,8 @@ const I18N = {
     bakeTemp: "Backofentemperatur",
     offsetTitle: "RAUMFÜHLER-KALIBRIERUNG",
     offsetSubTitle: "Raumtemperatur-Korrektur",
-    offsetDesc: "Angewendeter Offset",
+    thermostatTitle: "Thermostat",
+    powerLevelDesc: "Leistungsstufe (1 bis 4)",
     pageStove: "Ofen",
     pageBridge: "Stick",
     pageDiag: "Diagnose",
@@ -3269,7 +3285,8 @@ const I18N = {
     bakeTemp: "Temperatura del horno",
     offsetTitle: "CALIBRACIÓN DEL SENSOR DE HABITACIÓN",
     offsetSubTitle: "Desplazamiento de la temperatura de la habitación",
-    offsetDesc: "Desplazamiento de calibración aplicado",
+    thermostatTitle: "Termostato",
+    powerLevelDesc: "Nivel de potencia (de 1 a 4)",
     pageStove: "Estufa",
     pageBridge: "Pincho",
     pageDiag: "Diagnósticos",
@@ -3654,7 +3671,8 @@ function applyLang() {
   if (document.getElementById('lblBakeTemp')) document.getElementById('lblBakeTemp').textContent = t.bakeTemp;
   if (document.getElementById('lblOffsetTitle')) document.getElementById('lblOffsetTitle').textContent = t.offsetTitle;
   if (document.getElementById('lblOffsetSubTitle')) document.getElementById('lblOffsetSubTitle').textContent = t.offsetSubTitle;
-  if (document.getElementById('lblOffsetDesc')) document.getElementById('lblOffsetDesc').textContent = t.offsetDesc;
+  if (document.getElementById('lblThermostatTitle')) document.getElementById('lblThermostatTitle').textContent = t.thermostatTitle;
+  if (document.getElementById('lblPowerLevelDesc')) document.getElementById('lblPowerLevelDesc').textContent = t.powerLevelDesc;
   document.getElementById('pageBtnStoveLbl').textContent = t.pageStove;
   document.getElementById('pageBtnBridgeLbl').textContent = t.pageBridge;
   setLbl('pageBtnDiag', t.pageDiag);
@@ -4804,7 +4822,7 @@ async function sendControl(name, value) {
 const APPLY_BUTTONS = {
   btnApplyTemp: 'tempRange', btnApplyStage: 'stageRange', btnApplyFan1Area: 'fan1AreaRange',
   btnApplyFan2Area: 'fan2AreaRange', btnApplyBakeTemp: 'bakeTempRange', btnApplyFrostTemp: 'frostTempRange',
-  btnApplyRoomOffset: 'roomOffsetRange'
+  btnApplyRoomOffset: 'roomOffsetRange', btnApplyPowerLevel: 'powerLevelRange'
 };
 function sliderChanged(r) { return r.dataset.ref !== undefined && Number(r.value) !== Number(r.dataset.ref); }
 function anySliderChanged() {
@@ -4967,6 +4985,18 @@ function onRoomOffsetInput(val) {
   const num = parseFloat(val);
   if (el) el.textContent = (num > 0 ? '+' : '') + num.toFixed(1);
   setInteracting();
+}
+
+function onPowerLevelInput(val) {
+  const el = document.getElementById('powerLevelVal');
+  if (el) el.textContent = val;
+  setInteracting();
+}
+
+function applyPowerLevel() {
+  const r = document.getElementById('powerLevelRange');
+  if (!r) return;
+  applyControl('btnApplyPowerLevel', "roomSensorPower", parseInt(r.value, 10));
 }
 
 function applyRoomOffset() {
@@ -6032,6 +6062,17 @@ async function tick() {
       const vo = document.getElementById('roomOffsetVal');
       if (ro) ro.value = tempOffset.toFixed(1);
       if (vo) vo.textContent = (tempOffset > 0 ? '+' : '') + tempOffset.toFixed(1);
+    }
+
+    // Thermostat power level: its row shows only once the stove has sent the value (firmware 2.25, 2.28, 2.29).
+    const powerLevel = (ctrl.thermostat_power_level !== undefined) ? ctrl.thermostat_power_level : null;
+    const plRow = document.getElementById('powerLevelRow');
+    if (plRow) plRow.style.display = (powerLevel === null) ? 'none' : 'flex';
+    if (powerLevel !== null && !userInteracting) {
+      const rp = document.getElementById('powerLevelRange');
+      const vp = document.getElementById('powerLevelVal');
+      if (rp) rp.value = powerLevel;
+      if (vp) vp.textContent = powerLevel;
     }
 
     syncApplyButtons(!userInteracting);

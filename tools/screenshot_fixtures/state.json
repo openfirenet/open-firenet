@@ -59,6 +59,7 @@
   "frost_protection_temperature": 8.0,
   "bake_target_temperature": 180,
   "room_temperature_offset": 0.0,
+  "thermostat_power_level": 3,
   "eco_mode": false,
   "eco_mode_possible": false
  },

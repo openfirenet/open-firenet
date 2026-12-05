@@ -751,6 +751,7 @@ components:
         frost_protection_temperature: { type: number, description: °C }
         bake_target_temperature: { type: integer, description: °C (DOMO BACK only) }
         room_temperature_offset: { type: number, description: Room sensor calibration in °C }
+        thermostat_power_level: { type: integer, nullable: true, description: "Thermostat power level, 1 to 4 (firmware 2.25, 2.28 and 2.29); null until the stove has sent it" }
         eco_mode: { type: boolean }
         eco_mode_possible: { type: boolean, description: Whether the stove allows eco mode right now }
     Controls:
@@ -769,6 +770,7 @@ components:
         bake_target_temperature: { type: integer }
         room_temperature_offset: { type: number }
         eco_mode: { type: boolean }
+        thermostat_power_level: { type: integer, nullable: true, description: "Thermostat power level, 1 to 4 (firmware 2.25, 2.28 and 2.29); null until the stove has sent it" }
       additionalProperties: true
     ControlsCommand:
       type: object
@@ -785,6 +787,7 @@ components:
         room_temperature_offset: { type: number, minimum: -4, maximum: 4, description: °C }
         bake_target_temperature: { type: integer, minimum: 130, maximum: 340, description: °C (DOMO BACK only) }
         eco_mode: { type: boolean }
+        thermostat_power_level: { type: integer, minimum: 1, maximum: 4, description: "Thermostat power level (firmware 2.25, 2.28 and 2.29)" }
         convection_fan1_active: { type: boolean }
         convection_fan1_level: { type: integer, minimum: 0, maximum: 5, description: "0 = automatic" }
         convection_fan1_area: { type: integer, minimum: -30, maximum: 30 }

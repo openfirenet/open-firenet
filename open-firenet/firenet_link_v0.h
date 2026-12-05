@@ -6,7 +6,7 @@
 //    (probe sent) or 2 (an ACK 0x06 was seen); a frame of 3 bytes "NNN" is a READ, "NNN=value" is a WRITE;
 //  - it answers STX digits ETX (value), ACK 0x06 or NAK 0x15.
 // The class reads codes and logs the replies. The only frames it can write are those of v0::writeFrame(): stop, mode, manual
-// power, set points, frost protection and comfort power level, each within the range of the stove display (nothing was sent to a stove yet).
+// power, set points, frost protection and thermostat power level, each within the range of the stove display (nothing was sent to a stove yet).
 // The stove answers a write with nothing at all (not even an ACK / NAK, fn 0x80034c34 only empties its buffer after
 // fn 0x80034d80), so every write is followed by a read of the same code, which is the only confirmation.
 #pragma once
@@ -55,7 +55,7 @@ inline bool startAllowed(long errMask, long mainState, long subState, long onOff
 //   088 frost protection on / off: 0 or 1. 089 its temperature: whole degrees, 4..10. Both are plain byte stores in the
 //                  stove (0x80035362, 0x8003537a, into 0x6824+0x6e / +0x6f); the frost protection starts the stove by itself
 //                  when the room is colder than 089, which is what it is for (0x80022fa4).
-//   092 power level of the comfort mode: 1..4 (the range of the stove display, "Leistungsbedarf").
+//   092 power level of the room thermostat settings (effect not known): 1..4 (the range of the stove display, "Leistungsbedarf").
 // Returns an empty string for any other code or value (091, the room sensor offset, is read but not written: it was only ever
 // read as 0, so its meaning is not proven).
 // Never add 027, 028, 029 or 032 here: the stove takes them as writes of its main state, its sub state, an output not identified

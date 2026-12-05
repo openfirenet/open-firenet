@@ -310,7 +310,7 @@ What matters is the **mainboard firmware version** of the stove (menu Info on th
 | **2.29** (e.g. DOMO, DOMO BACK, PRIMO MULTIAIR, SUMO) | ✅ Supported | All values and settings. A SUMO can be on 2.25 or on 2.29: check its menu Info ([#145](https://github.com/openfirenet/open-firenet/issues/145)) |
 | **2.28** (e.g. LIVO, INDUO II, SONO) | ✅ Supported | All values and settings, MultiAir included (no baking oven on these stoves) |
 | **2.26 / 2.27** (e.g. INDUO) | ✅ Supported | All values and settings (no MultiAir / baking oven on these stoves) |
-| **2.25** (e.g. SUMO) | ⚠️ Partial | Early support (bridge firmware 4.9 or later): the bridge reads the state, temperatures, inputs (pellet lid, external request), warnings and errors, stove model and version, and the counters (pellets burnt, hours, ignitions, errors), and sets the mode, the manual power, the room set point, the reduced set point, the frost protection, the comfort power level and the weekly schedule (one time range a day, no per-day switch), and starts and stops the stove. Tried on stoves: the mode, the manual power, the room set point, the reduced set point, the frost protection switch, the start, the stop and the weekly schedule. **Not tried on a stove:** the frost protection temperature and the comfort power level. Room temperature in whole degrees. Please send the diagnostic file if you try it. Protocol notes in [PROTOCOL.md](PROTOCOL.md) |
+| **2.25** (e.g. SUMO) | ⚠️ Partial | Early support (bridge firmware 4.9 or later): the bridge reads the state, temperatures, inputs (pellet lid, external request), warnings and errors, stove model and version, and the counters (pellets burnt, hours, ignitions, errors), and sets the mode, the manual power, the room set point, the reduced set point, the frost protection, the thermostat power level and the weekly schedule (one time range a day, no per-day switch), and starts and stops the stove. Tried on stoves: the mode, the manual power, the room set point, the reduced set point, the frost protection switch, the start, the stop and the weekly schedule. **Not tried on a stove:** the frost protection temperature and the thermostat power level. Room temperature in whole degrees. Please send the diagnostic file if you try it. Protocol notes in [PROTOCOL.md](PROTOCOL.md) |
 | **Older than 2.25** | ❌ Not supported | No support is planned: have the stove's mainboard updated to 2.25 or later |
 
 ### ANIMO stoves
@@ -447,6 +447,7 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
     "frost_protection_temperature": 8.0,
     "bake_target_temperature": 180,
     "room_temperature_offset": 0.0,
+    "thermostat_power_level": 3,
     "eco_mode": false,
     "eco_mode_possible": false
   },
@@ -509,6 +510,8 @@ Supported fields:
   - `roomTempOffset` (or `room_temperature_offset`, `room_temp_offset`, `tempOffset`): float in °C (`-4.0` – `+4.0` °C, step 0.1) or integer in tenths (`-40` – `+40`)
 - **Eco mode** (when `eco_mode_possible` is `true`):
   - `ecoMode` (or `eco_mode`): boolean or `0`/`1`
+- **Thermostat power level** (firmware 2.25, 2.28 and 2.29; read back as `thermostat_power_level`):
+  - `thermostat_power_level` (or `roomSensorPower`, `room_sensor_power`, `power_request`): integer `1` – `4`
 
 On firmware 2.26 / 2.27 the settings are sent in the order of their own record table (no baking oven record).
 On firmware 2.28 the settings are sent as on 2.26 / 2.27.

@@ -678,7 +678,7 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 | `065` … `078` | Weekly schedule, see below | 0 … 1440 minutes | seen |
 | `081` | Reduced (setback) set point | 12 … 22 °C, at least 2 below `026` (the stove keeps that gap itself) | seen |
 | `088` / `089` | Frost protection on / off, switch-on temperature | `0` / `1`; 4 … 10 °C | `088` seen; `089` read in firmware, not tried |
-| `092` | Power level of the comfort mode | 1 … 4 | read in firmware, not tried |
+| `092` | Power level of the room thermostat settings (with overheat protection, modulation, hysteresis and temperature adjustment on the stove panel; effect not known) | 1 … 4 | read in firmware, not tried |
 | `091` | Room sensor offset | never written | read only as `0`; probably tenths of a degree, not proven |
 
 ### Identity and counters

@@ -130,8 +130,9 @@ static void buildNames() {
   // Registering more names has no benefit past 88: the stove's real internal
   // array caps out at 88 slots (confirmed live 2026-09-18, see PROTOCOL.md).
   for (int i = 0; i < 88; i++) SENSOR_NAMES.push_back(firenet::sensName(i));
-  // DOMO / 2.29 registration: control records 0..31 (up to roomTempOffset), as before.
-  for (int i = 0; i < 32; i++) CONTROL_NAMES.push_back(firenet::ctrlName(i));
+  // DOMO / 2.28 / 2.29 registration: control records 0..32 (up to roomSensorPower, the thermostat power level). The five
+  // debug records after it are not registered: the stove applies them from its own values at each write.
+  for (int i = 0; i < 33; i++) CONTROL_NAMES.push_back(firenet::ctrlName(i));
 }
 
 // Current value of a sensor / control: by name (every record is named once registered), else by its position in the
@@ -386,6 +387,10 @@ static String jsonStoveSections() {
   // Eco mode (control ecoMode, DOMO record 6) and whether the stove allows it (sensor ecoModePossible).
   long ecoMode     = controlValue(m, "ecoMode", 0);
   long ecoPossible = sensorValue(m, "ecoModePossible", 0);
+  // Thermostat power level (control roomSensorPower, 1 to 4): null until the stove has sent it.
+  long thermostatPower = controlValue(m, "roomSensorPower", -1);
+  char thermostatPowerS[8] = "null";
+  if (thermostatPower >= 1 && thermostatPower <= 4) snprintf(thermostatPowerS, sizeof thermostatPowerS, "%ld", thermostatPower);
 
   float rTempF = rTemp / 10.0f;
   float rTargetF = curRoom / 10.0f;
@@ -401,7 +406,7 @@ static String jsonStoveSections() {
   char roomTempS[16] = "null";
   if (roomSensor) snprintf(roomTempS, sizeof roomTempS, "%.1f", rTempF);
 
-  char buf[1500];
+  char buf[1600];
   snprintf(buf, sizeof(buf),
     "\"stove\":{"
       "\"state\":\"%s\","
@@ -454,6 +459,7 @@ static String jsonStoveSections() {
       "\"frost_protection_temperature\":%.1f,"
       "\"bake_target_temperature\":%ld,"
       "\"room_temperature_offset\":%.1f,"
+      "\"thermostat_power_level\":%s,"
       "\"eco_mode\":%s,"
       "\"eco_mode_possible\":%s"
     "}",
@@ -472,6 +478,7 @@ static String jsonStoveSections() {
     (frostActive == 1) ? "true" : "false", frostTempF,
     bakeTarget,
     tempOffsetF,
+    thermostatPowerS,
     ecoMode ? "true" : "false", ecoPossible ? "true" : "false"
   );
 
@@ -1304,7 +1311,7 @@ static void handleAccess() {
 static AppliedControls applyControlPairs(const std::vector<std::pair<std::string, std::string>>& pairs) {
   const auto& m = g_link->model();
   if (m.v0_linked && g_v0) {
-    // Stove on firmware 2.25 (numeric link): start (only when the stove is off and without error), stop, mode, manual power, the set points, the frost protection and the comfort power level are written, each one
+    // Stove on firmware 2.25 (numeric link): start (only when the stove is off and without error), stop, mode, manual power, the set points, the frost protection and the thermostat power level are written, each one
     // alone and read back by the link (firenet_link_v0.h). A start is refused. Whatever else was commanded is ignored.
     const auto cmd = firenet::parseControlCommands(pairs);
     bool queued = false;
@@ -1369,7 +1376,7 @@ static AppliedControls applyControlPairs(const std::vector<std::pair<std::string
     {"convectionFan1Active", fan1On}, {"convectionFan1Level", fan1Level}, {"convectionFan1Area", fan1Area},
     {"convectionFan2Active", fan2On}, {"convectionFan2Level", fan2Level}, {"convectionFan2Area", fan2Area},
   };
-  for (const char* c : {"heatingTimesActive", "setBackTemp", "frostProtectionActive", "frostProtectionTemp", "ecoMode"}) {
+  for (const char* c : {"heatingTimesActive", "setBackTemp", "frostProtectionActive", "frostProtectionTemp", "ecoMode", "roomSensorPower"}) {
     if (has(c) && cmd.at(c) >= 0) full.push_back({c, cmd.at(c)});
   }
   if (has("bakeTarget") && cmd.at("bakeTarget") >= 0) {
@@ -1403,6 +1410,10 @@ static void handleApiControls() {
     long bakeTarget = controlValue(m, "bakeTarget", 180);         if (bakeTarget <= 0) bakeTarget = 180;
     long tempOffset = controlValue(m, "roomTempOffset", 0), eco = controlValue(m, "ecoMode", 0);
     const char* modeName = (curMode == 0) ? "manual" : ((curMode == 1) ? "auto" : "comfort");
+    // Thermostat power level, 1 to 4: null until the stove has posted it (firmware 2.25, 2.28, 2.29).
+    long roomPower = controlValue(m, "roomSensorPower", -1);
+    char roomPowerS[8] = "null";
+    if (roomPower >= 1 && roomPower <= 4) snprintf(roomPowerS, sizeof roomPowerS, "%ld", roomPower);
     char buf[1024];
     snprintf(buf, sizeof(buf),
       "{\"on\":%s,\"mode\":\"%s\",\"mode_code\":%ld,\"target_temperature\":%.1f,\"power_percent\":%ld,"
@@ -1412,7 +1423,7 @@ static void handleApiControls() {
       "\"convectionFan2Active\":%ld,\"convectionFan2Level\":%ld,\"convectionFan2Area\":%ld,"
       "\"frostProtectionActive\":%ld,\"frost_protection_active\":%s,\"frostProtectionTemp\":%ld,\"frost_protection_temperature\":%.1f,"
       "\"bakeTarget\":%ld,\"bake_target_temperature\":%ld,\"roomTempOffset\":%ld,\"room_temperature_offset\":%.1f,"
-      "\"ecoMode\":%ld,\"eco_mode\":%s}",
+      "\"ecoMode\":%ld,\"eco_mode\":%s,\"roomSensorPower\":%s,\"thermostat_power_level\":%s}",
       curOn == 1 ? "true" : "false", modeName, curMode, curRoom / 10.0f, curStage,
       curOn, curMode, curStage, curRoom,
       htActive, htActive == 1 ? "true" : "false", sbTemp, sbTemp / 10.0f,
@@ -1420,7 +1431,7 @@ static void handleApiControls() {
       controlValue(m, "convectionFan2Active", 0), controlValue(m, "convectionFan2Level", 0), controlValue(m, "convectionFan2Area", 0),
       frostActive, frostActive == 1 ? "true" : "false", frostTemp, frostTemp / 10.0f,
       bakeTarget, bakeTarget, tempOffset, tempOffset / 10.0f,
-      eco, eco ? "true" : "false");
+      eco, eco ? "true" : "false", roomPowerS, roomPowerS);
     web.send(200, "application/json", buf);
     return;
   }
@@ -1446,7 +1457,7 @@ static void handleApiControls() {
   if (web.hasArg("name") && web.hasArg("value")) pairs.push_back({web.arg("name").c_str(), web.arg("value").c_str()});
   const AppliedControls r = applyControlPairs(pairs);
   if (!r.sent && m.v0_linked) {
-    web.send(422, "application/json", "{\"ok\":false,\"error\":\"not_accepted\",\"message\":\"Nothing was sent. For a stove on firmware 2.25 the bridge accepts only start (when the stove is off and without error) and stop, mode, power (30 to 100 in steps of 5), target and reduced temperature, frost protection and comfort power level.\"}");
+    web.send(422, "application/json", "{\"ok\":false,\"error\":\"not_accepted\",\"message\":\"Nothing was sent. For a stove on firmware 2.25 the bridge accepts only start (when the stove is off and without error) and stop, mode, power (30 to 100 in steps of 5), target and reduced temperature, frost protection and thermostat power level.\"}");
     return;
   }
   if (!r.sent) {
