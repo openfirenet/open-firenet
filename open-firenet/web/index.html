@@ -419,10 +419,14 @@ input[type=range]::-webkit-slider-thumb {
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 16px;
 }
-/* Settings tab: at most two cards per row, one on narrow screens */
+/* Settings tab: at most two cards per row, one on narrow screens. Each card keeps its own height; the Thermostat card,
+   the tallest, spans two rows so that the next card moves up under the frost protection. */
 .params-grid {
   grid-template-columns: repeat(auto-fit, minmax(max(280px, calc(50% - 8px)), 1fr));
+  grid-auto-flow: row dense;
+  align-items: start;
 }
+.params-grid #offsetCard { grid-row: span 2; }
 .fan-card {
   background: #1a202c;
   border: 1px solid var(--border);
