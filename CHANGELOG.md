@@ -4,6 +4,7 @@
 
 ### New
 - Thermostat power level (1 to 4, one of the stove's thermostat settings): Stove > Settings shows it and sets it in a "Thermostat" card, together with the room temperature offset (the former "Room temperature offset" card), for stoves with firmware 2.25, 2.28 and 2.29. The API returns it as `thermostat_power_level` in `/api/state` and `/api/controls`, and accepts it under that name. On 2.28 and 2.29 it was not read or sent before. (#175)
+- The stove's lifetime counters of ignitions and of on / off cycles are published as `ignition_count` and `on_off_cycles` in `/api/state` and over MQTT, with Home Assistant discovery entities. Proposed by @TCMPK.
 - Stoves with firmware 2.25 and older: the page now names the stove's errors (no pellets, not ignited, flame sensor defect, not enough low pressure, ...) instead of showing a number, and shows the banner when the pellet lid is open. The external request input (`external_request`), the active warnings (`warning_code`) and the stove's error counters (in the raw values) are now read too. The API tells these stoves apart with `numeric_link`.
 
 ### Fixes

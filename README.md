@@ -427,7 +427,9 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
     "power_actual_percent": 0,
     "air_flaps_percent": 0.0,
     "air_flaps_target_percent": 0.0,
-    "external_request": true
+    "external_request": true,
+    "ignition_count": 1671,
+    "on_off_cycles": 122
   },
   "controls": {
     "on": false,
@@ -460,6 +462,7 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
 
 - `room_temperature` is `null` and `room_sensor_connected` is `false` when no RIKA room sensor is connected.
 - `external_request` is the stove's external request input (the contact a room thermostat or an interlock is wired to), as the stove reports it. Over MQTT it is `openfirenet/sensors/external_request`. On firmware 2.25 it is read from the stove's code `017`.
+- `ignition_count` and `on_off_cycles` are the stove's lifetime counters of ignitions and of on / off cycles, as in its Info menu (`null` until the stove has sent them). Over MQTT: `openfirenet/sensors/ignition_count` and `openfirenet/sensors/on_off_cycles`, with Home Assistant discovery entities.
 - `stove.model`, `stove.model_name`, `stove.brand`, `stove.mainboard_version` and `stove.firmware_build` are `null` until the stove has sent them (the bridge is not linked yet).
 - `usb.host_connected` is `true` once a USB host (the stove) has detected the bridge on the board's native USB port, and `usb.rx_bytes` counts the bytes received from the stove since boot. `false` / `0` usually means the stove is plugged into the wrong port of the board (UART / COM), a charge-only cable, or a stove that is off.
 - `numeric_link` is `true` for a stove on firmware 2.25 or older, which speaks numeric frames. Its `error_code` has its own bit layout ([PROTOCOL.md](PROTOCOL.md)).
