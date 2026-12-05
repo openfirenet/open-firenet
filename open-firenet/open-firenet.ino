@@ -2134,9 +2134,8 @@ void setup() {
         DBG.printf("[wifi] GOT_IP %s\n", WiFi.localIP().toString().c_str());
         g_link->setCredentials(wifiSsid.c_str(), wifiPass.c_str(),
                                WiFi.localIP().toString().c_str(), stationMac().c_str());
-        if (g_link->model().version_ack) {
-          g_link->pushStatus();
-        }
+        // The status is not pushed from here: loop() pushes it at its next cycle (pushStatusIfDue sees the new address),
+        // with the signal it has just measured instead of a placeholder (issue #176).
       }
     });
     WiFi.setTxPower(WIFI_POWER_17dBm);
@@ -2344,6 +2343,7 @@ void loop() {
         lastFullList = millis();
       } else {
         // Phase 3 : routine d'interrogation cadencée
+        g_link->pushStatusIfDue();   // the Wi-Fi status shown on the stove panel (issue #176)
         g_link->requestStatus();
         g_link->sendRevision();
         g_link->transferCompleted();
