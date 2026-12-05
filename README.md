@@ -21,7 +21,7 @@ RIKA stoves use a USB CDC dongle (the "Firenet 2.0" stick) to connect to RIKA's 
 - Exposes a responsive local web interface at `http://open-firenet.local` with direct controls, weekly heating schedule, and live diagnostics
 - Controls **MultiAir 1 & 2** forced-air convection fans on stoves that have them (see [MultiAir compatibility](#multiair-compatibility))
 - Manages the **7-day heating schedule** (14 time slots) and setback / maintenance temperature locally
-- Reads every value the stove reports (88 records, named after the official RIKA names) and the stove settings, including frost protection, room sensor calibration, eco mode, warnings and air flaps
+- Reads every value the stove reports (88 records, named after the official RIKA names) and the stove settings, including frost protection, the thermostat settings (room sensor calibration, power level), eco mode, warnings and air flaps
 - Exposes a comprehensive REST API for home automation (Home Assistant, Node-RED, etc.)
 - Rejoins your Wi-Fi by itself after a drop, and answers only its own page and programs on your network, not pages of other websites (see [Who can call the API](#who-can-call-the-api))
 - Stores all state locally — no cloud account, no internet dependency, 100% private
@@ -234,7 +234,7 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
 
 - **Modern glassmorphism UI**: mobile-first, responsive dark theme.
 - **Language selector with flags**: 🇬🇧 English / 🇫🇷 Français / 🇮🇹 Italiano / 🇩🇪 Deutsch / 🇪🇸 Español instant toggle.
-- **Live stove status header**: operational state (Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows a stove error.
+- **Live stove status header**: operational state (Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows a stove error (by name on firmware 2.25, as a number on the others, except "pellet tank empty"), and another one shows when the pellet lid is open.
 - **Your own layout of the Stove page**: *Customize the cards* lets you move every block (the state, each metric card, the controls) by dragging it or with arrows, make it narrower or wider, hide the metric cards, and choose 4 to 8 columns. The page is a list of lines, each with its own columns where blocks stack, so cards can sit beside the controls (which keep at least their usual width). While you arrange, the rest of the page is locked so a stray tap changes nothing. The layout is kept in your browser only: nothing is stored on the bridge.
 - **Control Deck ("Stove Controls")** with segmented navigation:
   - **🔥 Direct Controls**:
@@ -263,7 +263,7 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
   - **⚙️ Settings**:
     - **Eco mode** switch (enabled only when the stove reports that eco mode is possible)
     - **Frost protection** on/off and target temperature (4 – 10 °C)
-    - **Room sensor calibration** offset (-4.0 – +4.0 °C)
+    - **Thermostat**: room sensor calibration offset (-4.0 – +4.0 °C) and, on firmware 2.25, 2.28 and 2.29, the thermostat power level (1 – 4)
     - **Baking oven** target temperature (DOMO BACK only)
 
 <p align="center">
@@ -621,7 +621,7 @@ The status says "Certificate not trusted" when that check fails, and "Secure con
 
 ### Home Assistant discovery
 
-With **Home Assistant discovery** ticked in the MQTT card (off by default), the bridge also publishes the configuration messages of Home Assistant's MQTT integration, under `homeassistant/`: the stove then appears by itself in Home Assistant, as one device with a thermostat (on/off, target temperature, manual / auto / comfort presets), the heating power, the schedule, frost protection and eco mode switches, and the sensors (temperatures, pellets, service countdown, state, error and warning codes). Home Assistant needs its MQTT integration connected to the same broker.
+With **Home Assistant discovery** ticked in the MQTT card (off by default), the bridge also publishes the configuration messages of Home Assistant's MQTT integration, under `homeassistant/`: the stove then appears by itself in Home Assistant, as one device with a thermostat (on/off, target temperature, manual / auto / comfort presets), the heating power, the schedule, frost protection and eco mode switches, and the sensors (temperatures, pellets, service countdown, ignitions, on / off cycles, state, error and warning codes). Home Assistant needs its MQTT integration connected to the same broker.
 
 Leave it off if you already use the [Open Firenet integration](#home-assistant-integration): you would get the stove twice. The integration remains the most complete way (MultiAir fans, weekly schedule slots, external temperature sensor). Unticking the option removes the entities from Home Assistant.
 
