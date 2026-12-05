@@ -847,6 +847,34 @@ int main(){
     CH("domo: acknowledged again", l.model().version_ack);
   }
 
+  // Thermostat power level (record 32) on a 2.28 / 2.29: sent last, with the full frame, once the stove posted its records.
+  {
+    std::string w; uint32_t c = 1000;
+    DongleLink l([&](const uint8_t* d, size_t n) { w.append((const char*)d, n); }, [&]() { return c; });
+    auto rx = [&](const std::string& f) { for (char ch : f) l.onByte(ch); c += 60; l.poll(); };
+    auto drainL = [&]() { for (int i = 0; i < 64 && !l.txIdle(); i++) { c += DongleLink::TX_GAP_MS; l.poll(); } };
+    l.poll(); drainL();
+    rx("GET_CDCDEVICE_VERSION_FINISHED");
+    std::string pc = "POST_CONTROLS=0; ";
+    for (int i = 0; i < 31; i++) pc += ctrlName(i) + "=" + std::to_string(i == 1 ? 1 : (i == 2 ? 2 : (i == 3 ? 70 : (i == 4 ? 200 : 0)))) + "; ";
+    rx(pc);
+    w.clear();
+    l.applyControls({{"roomSensorPower", 3}}); drainL();
+    CH("power: not sent before the stove posted its room offset", w.find("roomSensorPower=") == std::string::npos);
+    rx(pc + "roomTempOffset=-5; roomSensorPower=2; ");
+    CH("power: read from the stove", l.model().controls.at("roomSensorPower") == 2 && l.model().controls_pos.size() >= 33);
+    w.clear();
+    l.applyControls({{"roomSensorPower", 3}}); drainL();
+    CH("power: sent last, after the room offset", w.find("roomTempOffset=-5; roomSensorPower=3; ") != std::string::npos);
+    CH("power: kept in the model", l.model().controls.at("roomSensorPower") == 3 && l.model().controls_pos[32] == 3);
+    w.clear();
+    l.applyControls({{"mode", 1}}); drainL();
+    CH("power: the stove's value goes with any other command", w.find("roomSensorPower=3; ") != std::string::npos);
+    w.clear();
+    l.applyControls({{"roomSensorPower", 7}}); drainL();
+    CH("power: out of range is not taken", w.find("roomSensorPower=7") == std::string::npos && l.model().controls.at("roomSensorPower") == 3);
+  }
+
   std::cout << ok << " ok, " << ko << " failures\n";
   return ko ? 1 : 0;
 }

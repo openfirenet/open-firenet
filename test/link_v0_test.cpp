@@ -105,7 +105,7 @@ int main() {
     CH("a day without range is an empty slot", v0map::apply(m, 67, "0", 9) && v0map::apply(m, 68, "0", 9) && m.controls["heatTimeMon1"] == 0);
     CH("range from midnight keeps the leading zero out", v0map::apply(m, 67, "0", 9) && v0map::apply(m, 68, "720", 9) && m.controls["heatTimeMon1"] == 1200);
     CH("pressure switch and unidentified input", v0map::apply(m, 12, "1", 9) && m.sensors["pressureSwitch"] == 1 && v0map::apply(m, 29, "1", 9) && m.sensors["in029"] == 1);
-    CH("comfort power level and room offset are named", v0map::apply(m, 92, "3", 10) && m.controls["roomSensorPower"] == 3 && v0map::apply(m, 91, "-10", 10) && m.controls["roomTempOffset"] == -10);
+    CH("thermostat power level and room offset are named", v0map::apply(m, 92, "3", 10) && m.controls["roomSensorPower"] == 3 && v0map::apply(m, 91, "-10", 10) && m.controls["roomTempOffset"] == -10);
     CH("stove identity", v0map::apply(m, 35, "12", 11) && m.sensors["model"] == 12 && v0map::apply(m, 38, "224", 11) && m.sensors["appVerBoard"] == 224 &&
        v0map::apply(m, 39, "224", 11) && m.sensors["tftVersion"] == 224 && v0map::apply(m, 34, "1", 11) && m.sensors["fabNumber"] == 1);
     CH("counters", v0map::apply(m, 41, "2826", 11) && m.sensors["pelletHours"] == 2826 && v0map::apply(m, 43, "2885", 11) && m.sensors["pelletsTotal"] == 2885 &&
@@ -150,7 +150,7 @@ int main() {
        !v0::writeFrame(70, 1440).empty() && v0::writeFrame(70, 1441).empty() && v0::writeFrame(70, -1).empty() && v0::writeFrame(64, 10).empty() && v0::writeFrame(79, 1).empty());
     CH("reduced set point only 12..22", v0::writeFrame(81, 11).empty() && v0::writeFrame(81, 23).empty() && !v0::writeFrame(81, 12).empty() && !v0::writeFrame(81, 22).empty());
     CH("frost protection: 0 or 1, temperature 4..10", v0::writeFrame(88, 2).empty() && v0::writeFrame(88, -1).empty() && v0::writeFrame(89, 3).empty() && v0::writeFrame(89, 11).empty() && !v0::writeFrame(89, 4).empty() && !v0::writeFrame(89, 10).empty());
-    CH("comfort power level only 1..4", v0::writeFrame(92, 0).empty() && v0::writeFrame(92, 5).empty() && !v0::writeFrame(92, 1).empty() && !v0::writeFrame(92, 4).empty());
+    CH("thermostat power level only 1..4", v0::writeFrame(92, 0).empty() && v0::writeFrame(92, 5).empty() && !v0::writeFrame(92, 1).empty() && !v0::writeFrame(92, 4).empty());
     CH("dangerous and other codes are never built", v0::writeFrame(27, 1).empty() && v0::writeFrame(28, 1).empty() && v0::writeFrame(29, 1).empty() && v0::writeFrame(32, 1).empty() && v0::writeFrame(32, 0).empty() && v0::writeFrame(82, 17).empty() && v0::writeFrame(91, 1).empty() && v0::writeFrame(900, 1).empty() && v0::writeFrame(-1, 1).empty());
 
     std::string w; uint32_t c = 1000; LinkV0Probe pw([&](const uint8_t* b, size_t n) { w.append((const char*)b, n); }, [&]() { return c; });

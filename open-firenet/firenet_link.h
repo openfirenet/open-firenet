@@ -424,6 +424,13 @@ public:
     else if (model_.controls_pos.size() > 6) ecoMode = model_.controls_pos[6];
     bool hasEcoCmd = false;
     bool hasTempOffsetCmd = false;
+    // Thermostat power level (official RoomPowerRequest, record 32 of the 2.28 / 2.29 table, 1 to 4; one of the room thermostat settings of the stove panel, effect on the regulation not known): sent after the room offset,
+    // so only with the full frame. Kept from the stove unless commanded; not sent at all while the stove has not posted it.
+    long roomPower = -1;
+    auto itRP = model_.controls.find("roomSensorPower");
+    if (itRP != model_.controls.end()) roomPower = itRP->second;
+    else if (model_.controls_pos.size() > 32) roomPower = model_.controls_pos[32];
+    bool hasRoomPowerCmd = false;
 
     // Mettre à jour avec les valeurs passées dans `full`
     for (const auto& kv : full) {
@@ -495,6 +502,9 @@ public:
       else if (kv.first == "roomTempOffset" || kv.first == "tempOffset" || kv.first == "roomOffset" || kv.first == "offset") {
         tempOffset = kv.second;
         hasTempOffsetCmd = true;
+      }
+      else if (kv.first == "roomSensorPower" || kv.first == "thermostat_power_level" || kv.first == "room_sensor_power" || kv.first == "power_request") {
+        if (kv.second >= 1 && kv.second <= 4) { roomPower = kv.second; hasRoomPowerCmd = true; }
       }
       else {
         for (int i = 7; i <= 20; i++) {
@@ -573,7 +583,11 @@ public:
     model_.controls_pos[3] = targetStage;
     model_.controls_pos[4] = roomTarget;
 
-    bool sendExtended = (model_.controls_pos.size() >= 29 || hasMultiAirCmd || hasScheduleCmd || hasFrostCmd || hasBakeCmd || hasTempOffsetCmd || hasEcoCmd);
+    // The thermostat power level is only sent to a 2.28 / 2.29 (its record 32). The 2.26 / 2.27 frame below stops at the room
+    // offset: in the 2.27 code the stove applies its record 31 (the same byte) at every write, with the value it reloaded
+    // from its own variable at the last GET_REVISION, so it stays as it was. Read in the 2.27 code only; 2.26 not read.
+    if (model_.version_profile == DETECT_V1) hasRoomPowerCmd = false;
+    bool sendExtended = (model_.controls_pos.size() >= 29 || hasMultiAirCmd || hasScheduleCmd || hasFrostCmd || hasBakeCmd || hasTempOffsetCmd || hasEcoCmd || hasRoomPowerCmd);
     // INDUO 2.26/2.27: the stove stores the k-th pair of GET_CONTROLS=1 in its record k, and its table has no
     // bakeTarget record (V1 record p = DOMO control p for p < 5, p + 1 after, see v1ToDomoCtrlIndex), so the DOMO-
     // ordered frame below would shift every value from record 5 on. These stoves get their own frame, in V1 order.
@@ -610,7 +624,11 @@ public:
       }
       send(b);
     } else if (sendExtended) {
-      bool sendOffset = (model_.controls_pos.size() >= 32 || hasTempOffsetCmd);
+      // Only once the stove has posted every record up to the room offset: sending it earlier would write placeholder
+      // values into records 29 .. 31 (frost protection, room offset).
+      bool sendPower = model_.controls_pos.size() >= 32 &&
+                       (hasRoomPowerCmd || (model_.controls_pos.size() >= 33 && roomPower >= 1 && roomPower <= 4));
+      bool sendOffset = (model_.controls_pos.size() >= 32 || hasTempOffsetCmd || sendPower);
       bool sendFrost = (model_.controls_pos.size() >= 31 || hasFrostCmd || sendOffset);
       size_t reqSize = sendOffset ? 32 : (sendFrost ? 31 : 29);
       if (model_.controls_pos.size() < reqSize) model_.controls_pos.resize(reqSize, 0);
@@ -628,6 +646,11 @@ public:
       }
       if (sendOffset) {
         model_.controls_pos[31] = tempOffset;
+      }
+      if (sendPower) {
+        if (model_.controls_pos.size() < 33) model_.controls_pos.resize(33, 0);
+        model_.controls_pos[32] = roomPower;
+        model_.controls["roomSensorPower"] = roomPower;
       }
 
       std::string b = "GET_CONTROLS=1; ";
@@ -663,6 +686,9 @@ public:
 
       if (sendOffset) {
         b += "roomTempOffset=" + std::to_string(tempOffset) + "; ";
+      }
+      if (sendPower) {
+        b += "roomSensorPower=" + std::to_string(roomPower) + "; ";
       }
 
       send(b);
