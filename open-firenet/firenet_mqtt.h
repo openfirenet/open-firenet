@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "firenet_extension.h"
 
 namespace firenet {
 namespace mqtt {
@@ -18,7 +19,9 @@ template <class F>
 inline void forEachValue(std::string_view json, F&& f) {
   auto ws = [&](size_t& p) { while (p < json.size() && (json[p] == ' ' || json[p] == '\n' || json[p] == '\t' || json[p] == '\r')) p++; };
   auto str = [&](size_t& p, std::string_view& v) {        // p on the opening quote; leaves p after the closing one
-    size_t e = json.find('"', p + 1); if (e == std::string_view::npos) return false;
+    size_t e = p + 1;                                     // an escaped quote (\") does not end the string
+    while (e < json.size() && json[e] != '"') e += (json[e] == '\\') ? 2 : 1;
+    if (e >= json.size()) return false;
     v = json.substr(p + 1, e - p - 1); p = e + 1; return true;
   };
   std::string_view section;
@@ -243,6 +246,53 @@ inline bool discoveryEntity(size_t i, const DiscoveryDevice& dev, bool remove, s
   if (!linkEntity) payload += ",{\"topic\":\"~/device/connected\",\"payload_available\":\"true\",\"payload_not_available\":\"false\"}";
   payload += "],\"availability_mode\":\"all\",";
   // The device is described in every message: Home Assistant may read them in any order.
+  payload += "\"device\":{\"identifiers\":[\"" + dev.id + "\"],\"name\":\"Open Firenet\",\"manufacturer\":\"" + detail::jsonEscape(dev.make) + "\",\"model\":\"" +
+             detail::jsonEscape(dev.model.empty() ? "Pellet stove" : dev.model) + "\"";
+  if (!dev.version.empty()) payload += ",\"sw_version\":\"" + detail::jsonEscape(dev.version) + "\"";
+  if (!dev.url.empty()) payload += ",\"configuration_url\":\"" + detail::jsonEscape(dev.url) + "\"";
+  payload += "}}";
+  return true;
+}
+
+// Home Assistant MQTT discovery for a single extension value at ~/ext/<ext_id>/<val.key>.
+// Available while the bridge is online (independent of the stove link).
+inline bool extensionDiscoveryEntity(const char* ext_id, const char* ext_name, const ExtensionValue& val,
+                                     const DiscoveryDevice& dev, bool remove,
+                                     std::string& topic, std::string& payload) {
+  if (!ext_id || !ext_id[0] || !val.key || !val.key[0]) return false;
+  const char* component = val.is_binary ? "binary_sensor" : "sensor";
+  const std::string key = std::string("ext_") + ext_id + "_" + val.key;
+  topic = std::string("homeassistant/") + component + "/" + dev.id + "/" + key + "/config";
+  payload.clear();
+  if (remove) return true;
+
+  std::string label = (ext_name && ext_name[0]) ? (std::string(ext_name) + " ") : std::string();
+  label += (val.label && val.label[0]) ? val.label : val.key;
+
+  payload = "{\"~\":\"" + detail::jsonEscape(dev.base) + "\",";
+  payload += "\"name\":\"" + detail::jsonEscape(label) + "\",";
+  payload += "\"unique_id\":\"" + dev.id + "_" + detail::jsonEscape(key) + "\",";
+  payload += "\"state_topic\":\"~/ext/" + detail::jsonEscape(ext_id) + "/" + detail::jsonEscape(val.key) + "\",";
+  payload += "\"value_template\":\"{{ None if value == 'null' else value }}\",";
+  if (val.is_binary) {
+    payload += "\"payload_on\":\"true\",\"payload_off\":\"false\",";
+    if (val.kind == ExtensionValue::BINARY_ALERT) {
+      payload += "\"device_class\":\"problem\",";
+    }
+  } else {
+    if (val.unit && val.unit[0]) {
+      payload += "\"unit_of_measurement\":\"" + detail::jsonEscape(val.unit) + "\",";
+    }
+    payload += "\"state_class\":\"measurement\",";
+    switch (val.kind) {
+      case ExtensionValue::DISTANCE: payload += "\"device_class\":\"distance\","; break;
+      case ExtensionValue::MASS: payload += "\"device_class\":\"weight\","; break;
+      case ExtensionValue::TEMPERATURE: payload += "\"device_class\":\"temperature\","; break;
+      case ExtensionValue::HUMIDITY: payload += "\"device_class\":\"humidity\","; break;
+      default: break;
+    }
+  }
+  payload += "\"availability\":[{\"topic\":\"~/availability\"}],";
   payload += "\"device\":{\"identifiers\":[\"" + dev.id + "\"],\"name\":\"Open Firenet\",\"manufacturer\":\"" + detail::jsonEscape(dev.make) + "\",\"model\":\"" +
              detail::jsonEscape(dev.model.empty() ? "Pellet stove" : dev.model) + "\"";
   if (!dev.version.empty()) payload += ",\"sw_version\":\"" + detail::jsonEscape(dev.version) + "\"";
