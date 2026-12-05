@@ -27,7 +27,7 @@ int main() {
   a = fromJson("{\"power_percent\": 65}");
   CH("HA power 65 %", a.at("targetStage") == 65);
   a = fromJson("{\"roomSensorPower\": 3}");
-  CH("comfort power level 3", a.at("roomSensorPower") == 3);
+  CH("thermostat power level 3", a.at("roomSensorPower") == 3);
   a = fromJson("{\"on\": true}");
   CH("HA on true", a.at("onOff") == 1);
   a = fromJson("{\"mode\": \"auto\"}");

@@ -55,7 +55,8 @@ Rules read in the stove firmware, and why the order matters:
   not mean the frame was accepted.
 - 2.26 / 2.27 accept only `APP=111`, 2.28 only `APP=112` (or `APP=1` with `DT=2`); any
   other value sends the stove into its "offline update" state (screen "Firenet UPDATE",
-  replies `02 30 03` to everything). 2.29 does not reject on `BL`/`APP`/`REV`.
+  replies `02 30 03` to everything). 2.29 checks `APP` too: `APP=201` with `DT=3`, or
+  `APP=112` with `DT=1`; any other value makes it ask for an update of the key.
 - 2.26 / 2.27 know no `GET_CDCDEVICE*` command at all: the 2.28 frame (no
   `GET_WIFI_VERSION` in it) falls through their command decoder without effect.
 - 2.28 recognises both `GET_WIFI_VERSION=0` and `GET_CDCDEVICE_VERSION`: it must get the
@@ -117,13 +118,15 @@ Sent in both `POST_CDCDEVICE_STATUS` (stove → dongle) and `GET_CDCDEVICE_STATU
 | 17 | wpa2 | `` | WiFi password (plaintext) |
 | 18 | ip | `` | dongle IP |
 | 19 | mac | `` | dongle MAC |
-| 20 | cdc_device | `1` | `1` |
+| 20 | update_dialogue | `0` | `1` once the stove accepted the version (`2` when it asks for an update) |
 
 > [!TIP]
 > In Open Firenet, field 17 (`wpa2`) is automatically sanitized to `********` by `sanitizeForLog()` before being emitted to debug logs, the Web UI console, or Serial output, preventing accidental exposure of private WiFi credentials when sharing diagnostic traces.
 
-`GET_CDCDEVICE_STATUS` (dongle → stove) has 3 extra OTA fields (`0\n0\n0\n`) after
-field 20. `POST_CDCDEVICE_STATUS` (stove → dongle) is terminated with `-------\n`.
+On firmware 2.29, field 20 is only sent with `DT=3`. `GET_CDCDEVICE_STATUS` (dongle → stove)
+can carry 3 more update fields after it (`ota_update_revision`, `ota_update_progress`,
+`ota_update_error`). `POST_CDCDEVICE_STATUS` (stove → dongle) ends with field 20: there is no
+`-------` line on the wire (that line belongs to the stove's own debug output).
 
 **`symbol` values** — the WiFi icon shown on the stove panel:
 
@@ -133,10 +136,11 @@ field 20. `POST_CDCDEVICE_STATUS` (stove → dongle) is terminated with `-------
 | 5 | WiFi disconnected / provisioning (grey + red cross) |
 | 7 | WiFi scan complete — triggers the network-list display on the panel |
 
-Note: `initialised` and `symbol` are recomputed by the stove according to its own view
-of the connection; pushing `symbol=4` / `initialised=1` does not by itself make the
-stove report “connected”. It does, however, adopt values such as `rssi`, `ssid` and
-`wpa2` from what the dongle pushes.
+Note (firmware 2.29): the panel shows `symbol` as the dongle pushed it, and the Wi-Fi as
+on when both `on_off` and `initialised` are `1`. The stove only rewrites `symbol` itself
+while it is `0`, `5` or `6` (to `5`, `6` or `7`, from its own Wi-Fi settings); a value
+from `1` to `4` pushed by the dongle stays. It also adopts `rssi`, `ssid` and `wpa2` from
+what the dongle pushes.
 
 ---
 
@@ -207,7 +211,7 @@ may lag what was just written.
 |---|---|---|---|
 | 0 | revision | — | stove config revision |
 | 1 | onOff | 0 / 1 | 0 = off, 1 = on |
-| 2 | mode | 0–3 | 0 = Manual, 1 = Auto/thermostat, 2 = Comfort, 3 = Setback |
+| 2 | mode | 0–2 | 0 = Manual, 1 = Auto/thermostat, 2 = Comfort (the stove refuses 3 and more) |
 | 3 | targetStage | 30–100 | heating power, % |
 | 4 | roomTarget | 140–280 | room target ×10 (210 = 21.0 °C) |
 | 5 | bakeTarget | 130–340 | bake target temperature, °C (DOMO BACK model 23) — official `bakeTemperature` |
@@ -654,27 +658,27 @@ marked **seen**, the others **read in firmware** (not tried) or **not proven**.
 | `002` | Error word, see [Error / warning bitmasks](#firmware-225) | read in firmware |
 | `003` | Warning word: `1` room sensor signal lost, `2` pellet lid open | read in firmware; `2` seen together with `016` = `0` |
 | `016` | Pellet lid: `1` closed, `0` open (the stove stops the auger and the ignition element while it is open) | read in firmware; seen changing with `003` |
-| `017` | External request: a start only goes on to ignition while it is `1`; at `0` during operation the stove goes out | read in firmware |
+| `017` | External request: a start only goes on to ignition while it is `1`; at `0` during operation the stove goes out | read in firmware; seen `1` while the stove's Inputs page showed "Ext. Anforderung" on |
 | `004` | A state word (0 at rest) | not identified |
 | `005` | Auger, per mille | by comparison, not proven |
 | `007` | Flue fan, measured | by comparison, not proven |
 | `019` | Auger current | by comparison, not proven |
 | `029` | Digital input | not identified |
-| `047` … `064` | Error counters, see below | read in firmware |
+| `047` … `064` | Error counters, see below | read in firmware; seen equal to the stove's error counters |
 
 ### Settings
 
 | Code | Meaning | Values written | Status |
 |---|---|---|---|
-| `023` | On / off | `0` stop, `1` start | stop: seen. **Start: not tried on a stove** |
+| `023` | On / off | `0` stop, `1` start | seen (after a start the stove began its start sequence; stopped before ignition) |
 | `024` | Mode | `0` manual, `1` automatic, `2` comfort | seen |
 | `025` | Power of the manual mode, % | 30 … 100, steps of 5 | seen |
 | `026` | Room set point (comfort mode) | 14 … 28 °C | seen |
 | `080` | Weekly schedule on / off | `0` / `1` | seen |
 | `065` … `078` | Weekly schedule, see below | 0 … 1440 minutes | seen |
-| `081` | Reduced (setback) set point | 12 … 22 °C, at least 2 below `026` (the stove keeps that gap itself) | read in firmware, not tried |
-| `088` / `089` | Frost protection on / off, switch-on temperature | `0` / `1`; 4 … 10 °C | read in firmware, not tried |
-| `092` | Power level of the comfort mode | 1 … 4 | read in firmware, not tried |
+| `081` | Reduced (setback) set point | 12 … 22 °C, at least 2 below `026` (the stove keeps that gap itself) | seen |
+| `088` / `089` | Frost protection on / off, switch-on temperature | `0` / `1`; 4 … 10 °C | `088` seen; `089` read in firmware, not tried |
+| `092` | Power level of the room thermostat settings (with overheat protection, modulation, hysteresis and temperature adjustment on the stove panel; effect not known) | 1 … 4 | read in firmware, not tried |
 | `091` | Room sensor offset | never written | read only as `0`; probably tenths of a degree, not proven |
 
 ### Identity and counters
@@ -697,7 +701,7 @@ the user reported the same (issue #162).
 | `046` | `onOffCycles`, on / off cycles |
 
 **Error counters.** `047` … `064` are the stove's error counters, published as `errCount047` … `errCount064`
-(read in firmware): `047` no pellets, `048` pellet lid open, `050` not ignited, `051` grate, `052` flame
+(read in firmware; on a SUMO the values of `047`, `048`, `050`, `059` and `060` matched its error counters menu, issue #162): `047` no pellets, `048` pellet lid open, `050` not ignited, `051` grate, `052` flame
 sensor, `053` auger motor defect, `055` auger motor blocked, `059` flue fan, `060` not enough low pressure, `062` auger
 motor communication. The others are not named. They do not follow the order of the `errCount` of the other firmware
 versions.
@@ -705,6 +709,10 @@ versions.
 The codes `036`, `037`, `040`, `042`, `082` … `087`, `090` and the
 texts `900` … `917` (versions, the stove clock) are read in turn and logged; their meaning
 is not mapped.
+
+The stove answers only the codes `000` … `099` and `900` … `917`: on a SUMO on 2.25, `100` … `899`
+and `918` … `999` got no answer (a scan by @TCMPK). This agrees with the stove's read handler, and confirms that no
+code reaches the second daily range or the switch of each day.
 
 **Start.** The start path of the stove does not look at its error word: it sets its "on"
 flag first and only then checks, and with an error it clears the flag again and goes to
