@@ -729,7 +729,9 @@ components:
         power_actual_percent: { type: integer, description: "Power the stove really runs at. In comfort mode the stove sets it itself, whatever `power_percent` says. 0 when it is not heating." }
         air_flaps_percent: { type: number, nullable: true }
         air_flaps_target_percent: { type: number, nullable: true }
-        external_request: { type: boolean, nullable: true, description: "External request input of the stove (room thermostat or interlock contact), as the stove reports it; null when the stove does not send it (firmware 2.25)" }
+        external_request: { type: boolean, nullable: true, description: "External request input of the stove (room thermostat or interlock contact), as the stove reports it; null until the stove has sent it" }
+        ignition_count: { type: integer, nullable: true, description: "Ignitions in the stove's life (its Info menu); null until the stove has sent it" }
+        on_off_cycles: { type: integer, nullable: true, description: "On / off cycles of the stove (its Info menu); null until the stove has sent it" }
     ControlsState:
       type: object
       description: The current settings

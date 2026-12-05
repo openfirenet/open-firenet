@@ -710,6 +710,10 @@ The codes `036`, `037`, `040`, `042`, `082` … `087`, `090` and the
 texts `900` … `917` (versions, the stove clock) are read in turn and logged; their meaning
 is not mapped.
 
+The stove answers only the codes `000` … `099` and `900` … `917`: on a SUMO on 2.25, `100` … `899`
+and `918` … `999` got no answer (a scan by @TCMPK). This agrees with the stove's read handler, and confirms that no
+code reaches the second daily range or the switch of each day.
+
 **Start.** The start path of the stove does not look at its error word: it sets its "on"
 flag first and only then checks, and with an error it clears the flag again and goes to
 burn-off (read in firmware). The bridge therefore only sends a start when the stove is off

@@ -319,6 +319,10 @@ static String jsonStoveSections() {
   if (sensorKnown(m, "pelletHours")) snprintf(pHoursS, sizeof pHoursS, "%ld", pHours);
   if (sensorKnown(m, "logRuntime")) { snprintf(logMinS, sizeof logMinS, "%ld", logMin); snprintf(logHoursS, sizeof logHoursS, "%ld", logMin / 60); }
   if (sensorKnown(m, "serviceCountdown")) snprintf(sCountS, sizeof sCountS, "%ld", sCount);
+  // Lifetime counters of the stove's Info menu: ignitions and on / off cycles (null until the stove has sent them).
+  char ignCountS[16] = "null", onOffCyclesS[16] = "null";
+  if (sensorKnown(m, "ignitionCount")) snprintf(ignCountS, sizeof ignCountS, "%ld", sensorValue(m, "ignitionCount", 0));
+  if (sensorKnown(m, "onOffCycles")) snprintf(onOffCyclesS, sizeof onOffCyclesS, "%ld", sensorValue(m, "onOffCycles", 0));
   long idFan    = sensorValue(m, "idFanMeas", 0);
   long auger    = sensorValue(m, "augerSet", 0);
   // The power the stove really runs at (inputCurrentStagePID). In comfort mode it sets it itself from the room
@@ -439,7 +443,9 @@ static String jsonStoveSections() {
       "\"power_actual_percent\":%ld,"
       "\"air_flaps_percent\":%s,"
       "\"air_flaps_target_percent\":%s,"
-      "\"external_request\":%s"
+      "\"external_request\":%s,"
+      "\"ignition_count\":%s,"
+      "\"on_off_cycles\":%s"
     "},"
     "\"controls\":{"
       "\"on\":%s,"
@@ -469,7 +475,7 @@ static String jsonStoveSections() {
     errMask, errSub, warnCode,
     modelS, modelNameS, brandS, mbVerS, buildS,
     roomTempS, roomSensor ? "true" : "false", fTempF, bTempF, pTotalS, pHoursS, logMinS, logHoursS, sCountS, idFan, auger, powerNow,
-    airFlapsS, airFlapsTgtS, extReqS,
+    airFlapsS, airFlapsTgtS, extReqS, ignCountS, onOffCyclesS,
     (curOn == 1) ? "true" : "false",
     modeName, curMode, rTargetF, curStage,
     (htActive == 1) ? "true" : "false", sbTempF,
