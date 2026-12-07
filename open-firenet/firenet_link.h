@@ -190,6 +190,7 @@ public:
   void sendVersion() {
     v1_sensors_registered_ = false;         // the stove forgets nothing on its side, but the link restarted: register again
     v1_controls_registered_ = false;
+    status_pushed_ = false;                 // the status goes again once the new handshake is acknowledged
     domo_sensors_registered_ = false;       // a DOMO that reset its link has empty name tables (it posts nothing until
     domo_controls_registered_ = false;      // GET_SENSORS / GET_CONTROLS come again, read in the 2.29 code)
     if (!model_.version_ack) maybeAdvanceStage();
@@ -226,10 +227,10 @@ public:
   }
 
   // Firenet V1 status: EXACTLY 19 fields (0 to 18, ending with mac, no OTA fields).
-  // bl=101, app=111, rev=360, spwf=0, symbol=4, initialised=1.
+  // bl=101, app=111, rev=360, spwf=0, symbol=4, initialised=1; the signal strength is the measured one (statusRssi()).
   void pushStatus(const std::string& ssidClear = "", const std::string& wpa2 = "",
                   const std::string& ip = "", const std::string& mac = "",
-                  int rssi = -55, const std::string& idArg = "",
+                  int rssi = 0, const std::string& idArg = "",
                   const std::string& token = "00000000") {
     // Le poêle INDUO valide l'ID et le token de la trame de statut (désassemblage 2.27,
     // fn 0x8001d324, code d'erreur 0x1b = "UW27") : ID = exactement 8 chiffres,
@@ -251,7 +252,7 @@ public:
     // one currently being (re-)probed: a 2.28 echoes 101/112/13301, a DOMO 999/201/12201, distinctly.
     const VersionProfile& ackedProfile = stageProfile(model_.version_profile >= 0 ? model_.version_profile : DETECT_V3);
     char rssis[8], apps[8], bls[8], revs[8];
-    snprintf(rssis, sizeof rssis, "%d", rssi);
+    snprintf(rssis, sizeof rssis, "%d", rssi != 0 ? rssi : statusRssi());
     snprintf(apps, sizeof apps, "%d", ackedProfile.app);
     snprintf(bls, sizeof bls, "%d", ackedProfile.bl);
     snprintf(revs, sizeof revs, "%d", ackedProfile.rev);
@@ -266,7 +267,24 @@ public:
       f += "0\n0\n0\n";
     }
     send(f);
+    status_pushed_ = true;
+    last_status_ms_ = now_();
+    last_status_key_ = statusKey();
+    last_status_rssi_ = statusRssi();
   }
+  // Signal strength sent in the status: the measured one, within -99 .. -1 (Ethernet, or not measured yet: -1).
+  int statusRssi() const { return (rssi_ <= -1 && rssi_ >= -99) ? rssi_ : (rssi_ < -99 ? -99 : -1); }
+  // DOMO / 2.28 flow: the status (Wi-Fi icon, address and signal on the stove panel) is pushed once after each handshake,
+  // again when the address or the network changes or the signal moved by 10 dBm or more, and every STATUS_REFRESH_MS.
+  // Until now it was pushed only when the bridge got its address, and only if the stove link was already up (issue #176).
+  static const uint32_t STATUS_REFRESH_MS = 300000;
+  bool statusDue() const {
+    if (!model_.version_ack || induoDialect()) return false;   // 2.26 / 2.27 push it with every status request
+    const int moved = statusRssi() - last_status_rssi_;
+    return !status_pushed_ || statusKey() != last_status_key_ || moved >= 10 || moved <= -10 ||
+           now_() - last_status_ms_ >= STATUS_REFRESH_MS;
+  }
+  void pushStatusIfDue() { if (statusDue()) pushStatus(); }
 
   // Reads the sensors. V1 (INDUO 2.27): the stove keeps the names of the last GET_SENSORS frame as the labels of
   // its records 0..N-1 and echoes them in POST_SENSORS ("name=value; "); a GET_SENSORS frame WITHOUT names resets
@@ -710,6 +728,7 @@ public:
     transferCompleted();
   }
   void setRssi(int r) { rssi_ = r; }
+  std::string statusKey() const { return ip_ + "|" + ssid_ + "|" + mac_; }
   void sendRevision() {
     // §7.4 : le poêle tokenise GET_REVISION/revision/frequency ensemble -> une trame
     char b[80];
@@ -1051,6 +1070,10 @@ private:
   TxFn tx_; NowFn now_;
   bool v1_sensors_registered_ = false;      // names of GET_SENSORS sent since the last version handshake
   bool v1_controls_registered_ = false;     // names of GET_CONTROLS sent since the last version handshake or command
+  bool status_pushed_ = false;              // a status was pushed since the last version handshake
+  uint32_t last_status_ms_ = 0;
+  std::string last_status_key_;
+  int last_status_rssi_ = 0;
   bool domo_sensors_registered_ = false;    // DOMO: a full named POST_SENSORS came back since the last version handshake
   bool domo_controls_registered_ = false;   // DOMO: names of GET_CONTROLS sent since the last version handshake
   bool pending_named_ = false;              // DOMO: a named POST_SENSORS may go on in a continuation frame

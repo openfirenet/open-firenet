@@ -875,6 +875,39 @@ int main(){
     CH("power: out of range is not taken", w.find("roomSensorPower=7") == std::string::npos && l.model().controls.at("roomSensorPower") == 3);
   }
 
+  // Status pushed to a DOMO (issue #176): once after the handshake, on a change of address / network / signal, and every 5 min.
+  {
+    std::string w; uint32_t c = 1000;
+    DongleLink l([&](const uint8_t* d, size_t n) { w.append((const char*)d, n); }, [&]() { return c; });
+    auto rx = [&](const std::string& f) { for (char ch : f) l.onByte(ch); c += 60; l.poll(); };
+    auto drainL = [&]() { for (int i = 0; i < 64 && !l.txIdle(); i++) { c += DongleLink::TX_GAP_MS; l.poll(); } };
+    auto pushes = [&]() { size_t n = 0, p = 0; while ((p = w.find("GET_CDCDEVICE_STATUS=0;", p)) != std::string::npos) { n++; p++; } return n; };
+    l.setCredentials("MyHome", "secret", "192.168.1.68", "98:C3:77:BC:05:78");
+    l.setRssi(-63);
+    l.poll(); drainL();
+    CH("status: not due before the handshake", !l.statusDue());
+    rx("GET_CDCDEVICE_VERSION_FINISHED");
+    CH("status: due once acknowledged", l.statusDue());
+    w.clear(); l.pushStatusIfDue(); drainL();
+    CH("status: pushed with the measured signal", pushes() == 1 && w.find("\n-63\n") != std::string::npos);
+    w.clear(); l.pushStatusIfDue(); drainL();
+    CH("status: not pushed again while nothing changed", pushes() == 0);
+    l.setRssi(-68); w.clear(); l.pushStatusIfDue(); drainL();
+    CH("status: a small change of signal does not push it", pushes() == 0);
+    l.setRssi(-74); w.clear(); l.pushStatusIfDue(); drainL();
+    CH("status: 10 dBm or more pushes it", pushes() == 1 && w.find("\n-74\n") != std::string::npos);
+    l.setCredentials("MyHome", "secret", "192.168.1.70", "98:C3:77:BC:05:78");
+    w.clear(); l.pushStatusIfDue(); drainL();
+    CH("status: a new address pushes it", pushes() == 1 && w.find("192.168.1.70") != std::string::npos);
+    c += DongleLink::STATUS_REFRESH_MS; w.clear(); l.pushStatusIfDue(); drainL();
+    CH("status: refreshed after 5 minutes", pushes() == 1);
+    l.setRssi(0); w.clear(); l.pushStatusIfDue(); drainL();
+    CH("status: Ethernet (no signal) is sent as -1", w.find("\n-1\n") != std::string::npos);
+    rx("GET_CDCDEVICE_VERSION_UNFINISHED"); drainL();
+    rx("GET_CDCDEVICE_VERSION_FINISHED");
+    CH("status: due again after a new handshake", l.statusDue());
+  }
+
   std::cout << ok << " ok, " << ko << " failures\n";
   return ko ? 1 : 0;
 }
