@@ -1257,6 +1257,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnMqtt" onclick="showBridgeTab('bridge-mqtt')"><span class="ic-slot" data-ic="repeat"></span> <span id="lblBridgeTabMqtt">MQTT</span></button>
       <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnSystem" onclick="showBridgeTab('bridge-system')"><span class="ic-slot" data-ic="settings"></span> <span id="lblBridgeTabSystem">Système</span></button>
       <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnScreen" onclick="showBridgeTab('bridge-screen')"><span class="ic-slot" data-ic="monitor"></span> <span id="lblBridgeTabScreen">Écran</span></button>
+      <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnExt" style="display:none" onclick="showBridgeTab('bridge-ext')"><span class="ic-slot" data-ic="plug"></span> <span id="lblBridgeTabExt">Extensions</span></button>
     </div>
     <div class="bridge-panel" id="bridge-net">
     <div class="card" style="gap:16px">
@@ -1445,6 +1446,26 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
     </div>
     </div>
     </div>
+    <div class="bridge-panel" id="bridge-ext" style="display:none">
+    <div class="card" style="gap:12px" id="extensionsCard">
+      <h3 id="lblExtTitle">Extensions</h3>
+      <div style="border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <b id="lblExtI2cTitle" style="font-size:0.85rem">Bus I2C partagé</b>
+          <span id="extI2cStatus" style="font-size:0.8rem;color:var(--text-dim)"></span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cSda">SDA (GPIO)</span>
+            <input class="input-text" id="extI2cSda" type="number" min="0" max="48" placeholder="-"></label>
+          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cScl">SCL (GPIO)</span>
+            <input class="input-text" id="extI2cScl" type="number" min="0" max="48" placeholder="-"></label>
+          <button type="button" class="power-btn" id="btnSaveI2c" style="padding:6px 14px;font-size:0.85rem" onclick="saveI2cPins()">Enregistrer</button>
+        </div>
+        <span id="extI2cNote" style="font-size:0.8rem;color:var(--text-dim)"></span>
+      </div>
+      <div id="extList" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div>
+    </div>
     <div class="bridge-panel" id="bridge-system" style="display:none">
     <div class="card" style="gap:12px">
       <h3 id="lblBridgeInfo"></h3>
@@ -1499,24 +1520,6 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
         <button class="btn-lang" id="btnTxGapDefault" style="padding:4px 10px;font-size:0.8rem" onclick="setTxGap(150)">Défaut (150)</button>
       </div>
       <div style="font-size:0.75rem;color:var(--text-dim)" id="lblTxGapHelp">Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.</div>
-    </div>
-    <div class="card" style="gap:12px;display:none" id="extensionsCard">
-      <h3 id="lblExtTitle">Extensions</h3>
-      <div style="border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <b id="lblExtI2cTitle" style="font-size:0.85rem">Bus I2C partagé</b>
-          <span id="extI2cStatus" style="font-size:0.8rem;color:var(--text-dim)"></span>
-        </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
-          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cSda">SDA (GPIO)</span>
-            <input class="input-text" id="extI2cSda" type="number" min="0" max="48" placeholder="-"></label>
-          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cScl">SCL (GPIO)</span>
-            <input class="input-text" id="extI2cScl" type="number" min="0" max="48" placeholder="-"></label>
-          <button type="button" class="power-btn" id="btnSaveI2c" style="padding:6px 14px;font-size:0.85rem" onclick="saveI2cPins()">Enregistrer</button>
-        </div>
-        <span id="extI2cNote" style="font-size:0.8rem;color:var(--text-dim)"></span>
-      </div>
-      <div id="extList" style="display:flex;flex-direction:column;gap:10px"></div>
     </div>
     <div class="card" style="gap:12px" id="logSizeCard">
       <h3 id="lblLogSizeTitle"></h3>
@@ -1763,6 +1766,7 @@ const I18N = {
     pageBridge: "Clé",
     pageDiag: "Diagnostic",
     pageScreen: "Écran",
+    pageExtensions: "Extensions",
     screenTitle: "Affichage",
     screenListTitle: "Écrans affichés",
     screenHelp: "Choisissez les informations que l'écran de la clé affiche et leur ordre : cochez pour activer, glissez une carte ou utilisez les flèches pour la déplacer. Un écran sans donnée (par exemple l'entretien sur un poêle qui ne le donne pas) est sauté.",
@@ -2150,6 +2154,7 @@ const I18N = {
     pageBridge: "Bridge",
     pageDiag: "Diagnostics",
     pageScreen: "Screen",
+    pageExtensions: "Extensions",
     screenTitle: "Display",
     screenListTitle: "Screens shown",
     screenHelp: "Choose what the key's screen shows and in which order: tick to enable, drag a card or use the arrows to move it. A screen with no data (for example servicing on a stove that does not report it) is skipped.",
@@ -2537,6 +2542,7 @@ const I18N = {
     "pageBridge": "Bridge",
     "pageDiag": "Diagnostica",
     "pageScreen": "Schermo",
+    "pageExtensions": "Estensioni",
     "screenTitle": "Visualizzazione",
     "screenListTitle": "Schermate mostrate",
     "screenHelp": "Scegli le informazioni mostrate dallo schermo della chiave e il loro ordine: spunta per attivare, trascina una scheda o usa le frecce per spostarla. Uno schermo senza dati (per esempio la manutenzione su una stufa che non la comunica) viene saltato.",
@@ -2984,6 +2990,7 @@ const I18N = {
     pageBridge: "Stick",
     pageDiag: "Diagnose",
     pageScreen: "Display",
+    pageExtensions: "Erweiterungen",
     screenTitle: "Anzeige",
     screenListTitle: "Angezeigte Bildschirme",
     screenHelp: "Wählen Sie, was das Display des Sticks anzeigt und in welcher Reihenfolge: Häkchen zum Aktivieren, Karte ziehen oder Pfeile benutzen. Ein Bildschirm ohne Daten (zum Beispiel die Wartung bei einem Ofen, der sie nicht meldet) wird übersprungen.",
@@ -3371,6 +3378,7 @@ const I18N = {
     pageBridge: "Pincho",
     pageDiag: "Diagnósticos",
     pageScreen: "Pantalla",
+    pageExtensions: "Extensiones",
     screenTitle: "Pantalla",
     screenListTitle: "Pantallas mostradas",
     screenHelp: "Elija lo que muestra la pantalla de la tecla y en qué orden: marque para habilitar, arrastre una tarjeta o use las flechas para moverla. Se omite una pantalla sin datos (por ejemplo, el servicio en una estufa que no los informa).",
@@ -3771,6 +3779,7 @@ function applyLang() {
   document.getElementById('pageBtnBridgeLbl').textContent = t.pageBridge;
   setLbl('pageBtnDiag', t.pageDiag);
   document.getElementById('lblBridgeTabScreen').textContent = t.pageScreen;
+  if (document.getElementById('lblBridgeTabExt')) document.getElementById('lblBridgeTabExt').textContent = t.pageExtensions;
   document.getElementById('lblScreenTitle').textContent = t.screenTitle;
   document.getElementById('lblScreenBright').textContent = t.screenBright;
   document.getElementById('lblScreenDim').textContent = t.screenDim;
@@ -3949,14 +3958,19 @@ function toast(msg) {
 function showBridgeTab(id) {
   const ids = ['bridge-net', 'bridge-mqtt', 'bridge-system'];
   ids.push('bridge-screen');
+  // The Extensions tab exists only when the firmware holds at least one extension (shown by loadExtensions()).
+  const extBtn = document.getElementById('bridgeTabBtnExt');
+  if (extBtn && extBtn.style.display !== 'none') ids.push('bridge-ext');
+  const asked = id;
   if (!ids.includes(id)) id = ids[0];
   ids.forEach(p => { const el = document.getElementById(p); if (el) el.style.display = (p === id) ? 'flex' : 'none'; });
   document.querySelectorAll('.bridge-tab').forEach(b => b.classList.remove('active'));
-  const btn = document.getElementById({ 'bridge-net': 'bridgeTabBtnNet', 'bridge-mqtt': 'bridgeTabBtnMqtt', 'bridge-system': 'bridgeTabBtnSystem', 'bridge-screen': 'bridgeTabBtnScreen' }[id]);
+  const btn = document.getElementById({ 'bridge-net': 'bridgeTabBtnNet', 'bridge-mqtt': 'bridgeTabBtnMqtt', 'bridge-system': 'bridgeTabBtnSystem', 'bridge-screen': 'bridgeTabBtnScreen', 'bridge-ext': 'bridgeTabBtnExt' }[id]);
   if (btn) btn.classList.add('active');
   if (id === 'bridge-system') loadUpdateStatus();
   if (id === 'bridge-screen') renderScreenCards();
-  try { localStorage.setItem('bridgeTab', id); } catch (e) { /* private browsing: the tab is just not remembered */ }
+  // A tab that could not be opened yet (Extensions, before the list is known) stays the remembered one.
+  if (asked === id) { try { localStorage.setItem('bridgeTab', id); } catch (e) { /* private browsing: the tab is just not remembered */ } }
 }
 
 function showCtrlTab(id) {
@@ -6228,8 +6242,13 @@ async function loadExtensions() {
     const r = await fetch('/api/extensions');
     if (!r.ok) return;
     _extMeta = await r.json();
-    const card = document.getElementById('extensionsCard');
-    if (card) card.style.display = (_extMeta.extensions && _extMeta.extensions.length > 0) ? '' : 'none';
+    const hasExt = !!(_extMeta.extensions && _extMeta.extensions.length > 0);
+    const extBtn = document.getElementById('bridgeTabBtnExt');
+    if (extBtn) extBtn.style.display = hasExt ? '' : 'none';
+    let wanted = null;
+    try { wanted = localStorage.getItem('bridgeTab'); } catch (e) { /* private browsing */ }
+    // The tab remembered at the last visit could not be opened before the list of extensions was known.
+    if (hasExt && wanted === 'bridge-ext' && document.getElementById('bridge-ext').style.display === 'none') showBridgeTab('bridge-ext');
     const sda = document.getElementById('extI2cSda');
     const scl = document.getElementById('extI2cScl');
     if (sda && _extMeta.i2c) sda.value = _extMeta.i2c.sda >= 0 ? _extMeta.i2c.sda : '';
