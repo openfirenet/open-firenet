@@ -888,6 +888,8 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       </div>
     </div>
 
+    <div id="extDashboardCards" style="display:contents"></div>
+
     <div class="card" data-card="runtime">
       <div class="card-tools"></div>
       <div class="card-header">
@@ -1255,6 +1257,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnMqtt" onclick="showBridgeTab('bridge-mqtt')"><span class="ic-slot" data-ic="repeat"></span> <span id="lblBridgeTabMqtt">MQTT</span></button>
       <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnSystem" onclick="showBridgeTab('bridge-system')"><span class="ic-slot" data-ic="settings"></span> <span id="lblBridgeTabSystem">Système</span></button>
       <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnScreen" onclick="showBridgeTab('bridge-screen')"><span class="ic-slot" data-ic="monitor"></span> <span id="lblBridgeTabScreen">Écran</span></button>
+      <button type="button" class="subtab-btn bridge-tab" id="bridgeTabBtnExt" style="display:none" onclick="showBridgeTab('bridge-ext')"><span class="ic-slot" data-ic="plug"></span> <span id="lblBridgeTabExt">Extensions</span></button>
     </div>
     <div class="bridge-panel" id="bridge-net">
     <div class="card" style="gap:16px">
@@ -1441,6 +1444,26 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       <button type="button" class="btn-lang" id="btnScreenCancel" style="padding:6px 12px;font-size:0.85rem" onclick="cancelScreens()">Annuler</button>
       <button type="button" class="power-btn" id="btnScreenSave" style="padding:6px 16px;font-size:0.85rem" onclick="saveScreens()">Valider</button>
     </div>
+    </div>
+    </div>
+    <div class="bridge-panel" id="bridge-ext" style="display:none">
+    <div class="card" style="gap:12px" id="extensionsCard">
+      <h3 id="lblExtTitle">Extensions</h3>
+      <div style="border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <b id="lblExtI2cTitle" style="font-size:0.85rem">Bus I2C partagé</b>
+          <span id="extI2cStatus" style="font-size:0.8rem;color:var(--text-dim)"></span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cSda">SDA (GPIO)</span>
+            <input class="input-text" id="extI2cSda" type="number" min="0" max="48" placeholder="-"></label>
+          <label style="flex:1;min-width:110px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblExtI2cScl">SCL (GPIO)</span>
+            <input class="input-text" id="extI2cScl" type="number" min="0" max="48" placeholder="-"></label>
+          <button type="button" class="power-btn" id="btnSaveI2c" style="padding:6px 14px;font-size:0.85rem" onclick="saveI2cPins()">Enregistrer</button>
+        </div>
+        <span id="extI2cNote" style="font-size:0.8rem;color:var(--text-dim)"></span>
+      </div>
+      <div id="extList" style="display:flex;flex-direction:column;gap:10px"></div>
     </div>
     </div>
     <div class="bridge-panel" id="bridge-system" style="display:none">
@@ -1743,6 +1766,7 @@ const I18N = {
     pageBridge: "Clé",
     pageDiag: "Diagnostic",
     pageScreen: "Écran",
+    pageExtensions: "Extensions",
     screenTitle: "Affichage",
     screenListTitle: "Écrans affichés",
     screenHelp: "Choisissez les informations que l'écran de la clé affiche et leur ordre : cochez pour activer, glissez une carte ou utilisez les flèches pour la déplacer. Un écran sans donnée (par exemple l'entretien sur un poêle qui ne le donne pas) est sauté.",
@@ -1830,6 +1854,20 @@ const I18N = {
     logTx: "Clef → Poêle (TX)",
     txGapTitle: "Délai entre trames vers le poêle",
     txGapDefault: "Défaut (150)",
+    extTitle: "Extensions",
+    extI2cTitle: "Bus I2C partagé",
+    extI2cSda: "Broche SDA (GPIO)",
+    extI2cScl: "Broche SCL (GPIO)",
+    extSave: "Enregistrer",
+    extSaved: "Enregistré",
+    extEnabled: "Activée",
+    extI2cReady: "Prêt",
+    extI2cIdle: "Inactif",
+    extError: "Erreur",
+    extOk: "OK",
+    extStopped: "Arrêtée",
+    extNotStarted: "Non démarrée",
+    extFault: "En panne, nouvel essai automatique",
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
     logAuto: "Auto",
     logDownload: "Télécharger",
@@ -2116,6 +2154,7 @@ const I18N = {
     pageBridge: "Bridge",
     pageDiag: "Diagnostics",
     pageScreen: "Screen",
+    pageExtensions: "Extensions",
     screenTitle: "Display",
     screenListTitle: "Screens shown",
     screenHelp: "Choose what the key's screen shows and in which order: tick to enable, drag a card or use the arrows to move it. A screen with no data (for example servicing on a stove that does not report it) is skipped.",
@@ -2203,6 +2242,20 @@ const I18N = {
     logTx: "Dongle → Stove (TX)",
     txGapTitle: "Delay between frames sent to the stove",
     txGapDefault: "Default (150)",
+    extTitle: "Extensions",
+    extI2cTitle: "Shared I2C bus",
+    extI2cSda: "SDA pin (GPIO)",
+    extI2cScl: "SCL pin (GPIO)",
+    extSave: "Save",
+    extSaved: "Saved",
+    extEnabled: "Enabled",
+    extI2cReady: "Ready",
+    extI2cIdle: "Idle",
+    extError: "Error",
+    extOk: "OK",
+    extStopped: "Stopped",
+    extNotStarted: "Not started",
+    extFault: "Fault, retrying automatically",
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
     logAuto: "Auto",
     logDownload: "Download",
@@ -2489,6 +2542,7 @@ const I18N = {
     "pageBridge": "Bridge",
     "pageDiag": "Diagnostica",
     "pageScreen": "Schermo",
+    "pageExtensions": "Estensioni",
     "screenTitle": "Visualizzazione",
     "screenListTitle": "Schermate mostrate",
     "screenHelp": "Scegli le informazioni mostrate dallo schermo della chiave e il loro ordine: spunta per attivare, trascina una scheda o usa le frecce per spostarla. Uno schermo senza dati (per esempio la manutenzione su una stufa che non la comunica) viene saltato.",
@@ -2584,6 +2638,20 @@ const I18N = {
     "logTx": "Dongle → Stufa (TX)",
     "txGapTitle": "Intervallo tra i frame inviati alla stufa",
     "txGapDefault": "Predefinito (150)",
+    "extTitle": "Estensioni",
+    "extI2cTitle": "Bus I2C condiviso",
+    "extI2cSda": "Pin SDA (GPIO)",
+    "extI2cScl": "Pin SCL (GPIO)",
+    "extSave": "Salva",
+    "extSaved": "Salvato",
+    "extEnabled": "Attiva",
+    "extI2cReady": "Pronto",
+    "extI2cIdle": "Inattivo",
+    "extError": "Errore",
+    "extOk": "OK",
+    "extStopped": "Fermata",
+    "extNotStarted": "Non avviata",
+    "extFault": "Guasto, nuovo tentativo automatico",
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
     "logAuto": "Auto",
     "logDownload": "Scarica",
@@ -2922,6 +2990,7 @@ const I18N = {
     pageBridge: "Stick",
     pageDiag: "Diagnose",
     pageScreen: "Display",
+    pageExtensions: "Erweiterungen",
     screenTitle: "Anzeige",
     screenListTitle: "Angezeigte Bildschirme",
     screenHelp: "Wählen Sie, was das Display des Sticks anzeigt und in welcher Reihenfolge: Häkchen zum Aktivieren, Karte ziehen oder Pfeile benutzen. Ein Bildschirm ohne Daten (zum Beispiel die Wartung bei einem Ofen, der sie nicht meldet) wird übersprungen.",
@@ -3009,6 +3078,20 @@ const I18N = {
     logTx: "Dongle → Ofen (TX)",
     txGapTitle: "Abstand zwischen Frames zum Ofen",
     txGapDefault: "Standard (150)",
+    extTitle: "Erweiterungen",
+    extI2cTitle: "Gemeinsamer I2C-Bus",
+    extI2cSda: "SDA-Pin (GPIO)",
+    extI2cScl: "SCL-Pin (GPIO)",
+    extSave: "Speichern",
+    extSaved: "Gespeichert",
+    extEnabled: "Aktiviert",
+    extI2cReady: "Bereit",
+    extI2cIdle: "Inaktiv",
+    extError: "Fehler",
+    extOk: "OK",
+    extStopped: "Gestoppt",
+    extNotStarted: "Nicht gestartet",
+    extFault: "Störung, automatischer neuer Versuch",
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
     logAuto: "Auto",
     logDownload: "Herunterladen",
@@ -3295,6 +3378,7 @@ const I18N = {
     pageBridge: "Pincho",
     pageDiag: "Diagnósticos",
     pageScreen: "Pantalla",
+    pageExtensions: "Extensiones",
     screenTitle: "Pantalla",
     screenListTitle: "Pantallas mostradas",
     screenHelp: "Elija lo que muestra la pantalla de la tecla y en qué orden: marque para habilitar, arrastre una tarjeta o use las flechas para moverla. Se omite una pantalla sin datos (por ejemplo, el servicio en una estufa que no los informa).",
@@ -3382,6 +3466,20 @@ const I18N = {
     logTx: "Pincho → Estufa (TX)",
     txGapTitle: "Retraso entre tramas enviadas a la estufa",
     txGapDefault: "Por defecto (150)",
+    extTitle: "Extensiones",
+    extI2cTitle: "Bus I2C compartido",
+    extI2cSda: "Pin SDA (GPIO)",
+    extI2cScl: "Pin SCL (GPIO)",
+    extSave: "Guardar",
+    extSaved: "Guardado",
+    extEnabled: "Activada",
+    extI2cReady: "Listo",
+    extI2cIdle: "Inactivo",
+    extError: "Error",
+    extOk: "OK",
+    extStopped: "Detenida",
+    extNotStarted: "No iniciada",
+    extFault: "Avería, nuevo intento automático",
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
     logAuto: "Auto",
     logDownload: "Descargar",
@@ -3681,6 +3779,7 @@ function applyLang() {
   document.getElementById('pageBtnBridgeLbl').textContent = t.pageBridge;
   setLbl('pageBtnDiag', t.pageDiag);
   document.getElementById('lblBridgeTabScreen').textContent = t.pageScreen;
+  if (document.getElementById('lblBridgeTabExt')) document.getElementById('lblBridgeTabExt').textContent = t.pageExtensions;
   document.getElementById('lblScreenTitle').textContent = t.screenTitle;
   document.getElementById('lblScreenBright').textContent = t.screenBright;
   document.getElementById('lblScreenDim').textContent = t.screenDim;
@@ -3753,6 +3852,12 @@ function applyLang() {
   document.getElementById('lblLogAuto').textContent = t.logAuto;
   document.getElementById('lblTxGap').textContent = t.txGapTitle;
   document.getElementById('btnTxGapDefault').textContent = t.txGapDefault;
+  document.getElementById('lblExtTitle').textContent = t.extTitle;
+  document.getElementById('lblExtI2cTitle').textContent = t.extI2cTitle;
+  document.getElementById('lblExtI2cSda').textContent = t.extI2cSda;
+  document.getElementById('lblExtI2cScl').textContent = t.extI2cScl;
+  document.getElementById('btnSaveI2c').textContent = t.extSave;
+  renderExtensionsList();
   document.getElementById('lblTxGapHelp').textContent = t.txGapHelp;
   setLbl('btnLogDownload', t.logDownload);
   document.getElementById('btnLogClear').textContent = t.logClear;
@@ -3853,14 +3958,19 @@ function toast(msg) {
 function showBridgeTab(id) {
   const ids = ['bridge-net', 'bridge-mqtt', 'bridge-system'];
   ids.push('bridge-screen');
+  // The Extensions tab exists only when the firmware holds at least one extension (shown by loadExtensions()).
+  const extBtn = document.getElementById('bridgeTabBtnExt');
+  if (extBtn && extBtn.style.display !== 'none') ids.push('bridge-ext');
+  const asked = id;
   if (!ids.includes(id)) id = ids[0];
   ids.forEach(p => { const el = document.getElementById(p); if (el) el.style.display = (p === id) ? 'flex' : 'none'; });
   document.querySelectorAll('.bridge-tab').forEach(b => b.classList.remove('active'));
-  const btn = document.getElementById({ 'bridge-net': 'bridgeTabBtnNet', 'bridge-mqtt': 'bridgeTabBtnMqtt', 'bridge-system': 'bridgeTabBtnSystem', 'bridge-screen': 'bridgeTabBtnScreen' }[id]);
+  const btn = document.getElementById({ 'bridge-net': 'bridgeTabBtnNet', 'bridge-mqtt': 'bridgeTabBtnMqtt', 'bridge-system': 'bridgeTabBtnSystem', 'bridge-screen': 'bridgeTabBtnScreen', 'bridge-ext': 'bridgeTabBtnExt' }[id]);
   if (btn) btn.classList.add('active');
   if (id === 'bridge-system') loadUpdateStatus();
   if (id === 'bridge-screen') renderScreenCards();
-  try { localStorage.setItem('bridgeTab', id); } catch (e) { /* private browsing: the tab is just not remembered */ }
+  // A tab that could not be opened yet (Extensions, before the list is known) stays the remembered one.
+  if (asked === id) { try { localStorage.setItem('bridgeTab', id); } catch (e) { /* private browsing: the tab is just not remembered */ } }
 }
 
 function showCtrlTab(id) {
@@ -6117,6 +6227,7 @@ async function tick() {
     const sInput = document.getElementById('sensorSearch');
     if (sInput && !sInput.value) renderSensors(rawS, '');
     if ((_screenCfg.board || 'none') !== 'none' && document.getElementById('bridge-screen').style.display !== 'none' && !document.querySelector('.scr-card.dragging')) renderScreenCards();
+    renderExtensionDashboard(s);
     setSensorPlaceholder();
   } catch(e) {
     setConn(t.offline, '');
@@ -6125,9 +6236,148 @@ async function tick() {
   }
 }
 
+let _extMeta = null;
+async function loadExtensions() {
+  try {
+    const r = await fetch('/api/extensions');
+    if (!r.ok) return;
+    _extMeta = await r.json();
+    const hasExt = !!(_extMeta.extensions && _extMeta.extensions.length > 0);
+    const extBtn = document.getElementById('bridgeTabBtnExt');
+    if (extBtn) extBtn.style.display = hasExt ? '' : 'none';
+    let wanted = null;
+    try { wanted = localStorage.getItem('bridgeTab'); } catch (e) { /* private browsing */ }
+    // The tab remembered at the last visit could not be opened before the list of extensions was known.
+    if (hasExt && wanted === 'bridge-ext' && document.getElementById('bridge-ext').style.display === 'none') showBridgeTab('bridge-ext');
+    const sda = document.getElementById('extI2cSda');
+    const scl = document.getElementById('extI2cScl');
+    if (sda && _extMeta.i2c) sda.value = _extMeta.i2c.sda >= 0 ? _extMeta.i2c.sda : '';
+    if (scl && _extMeta.i2c) scl.value = _extMeta.i2c.scl >= 0 ? _extMeta.i2c.scl : '';
+    const st = document.getElementById('extI2cStatus');
+    const tt = I18N[curLang] || I18N.en;
+    if (st && _extMeta.i2c) st.textContent = _extMeta.i2c.ready ? tt.extI2cReady : tt.extI2cIdle;
+    renderExtensionsList();
+  } catch (e) { /* ignored */ }
+}
+// The status shown for an extension: the usual ones translated, a fault with the extension's own message.
+function extStatusText(ext, t) {
+  if (ext.fault) return t.extFault + (ext.status ? ': ' + ext.status : '');
+  const known = { 'ok': t.extOk, 'stopped': t.extStopped, 'not started': t.extNotStarted };
+  return known[ext.status] || ext.status || '';
+}
+function renderExtensionsList() {
+  const list = document.getElementById('extList');
+  if (!list || !_extMeta || !_extMeta.extensions) return;
+  const t = I18N[curLang] || I18N.en;
+  list.innerHTML = '';
+  _extMeta.extensions.forEach(ext => {
+    const box = document.createElement('div');
+    box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px';
+    let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+      '<div><b>' + escHtml(ext.name) + '</b> <small style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
+      '<label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-dim)">' + escHtml(t.extEnabled) +
+      ' <span class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></span></label></div>';
+    if (ext.config_fields && ext.config_fields.length) {
+      html += '<div style="display:flex;gap:10px;flex-wrap:wrap">';
+      ext.config_fields.forEach(cf => {
+        const fid = 'extCfg_' + ext.id + '_' + cf.key;
+        const unit = cf.unit ? ' (' + escHtml(cf.unit) + ')' : '';
+        if (cf.type === 'bool') {
+          html += '<label style="flex:1;min-width:140px;display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--text-dim)">' +
+            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(cf.label) + '</label>';
+        } else {
+          const type = (cf.type === 'int' || cf.type === 'float') ? 'number' : 'text';
+          const step = cf.type === 'float' ? '0.1' : (cf.type === 'int' ? '1' : '');
+          html += '<label style="flex:1;min-width:130px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">' +
+            '<span>' + escHtml(cf.label + unit) + '</span>' +
+            '<input class="input-text" id="' + escHtml(fid) + '" type="' + type + '"' + (step ? ' step="' + step + '"' : '') +
+            ' value="' + escHtml(cf.value) + '"></label>';
+        }
+      });
+      html += '</div>';
+    }
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">' +
+      '<span id="extNote_' + escHtml(ext.id) + '" style="font-size:0.8rem;color:var(--text-dim)"></span>' +
+      '<button type="button" class="power-btn ext-save" style="padding:6px 14px;font-size:0.85rem">' + escHtml(t.extSave) + '</button></div>';
+    box.innerHTML = html;
+    box.querySelector('.ext-save').addEventListener('click', () => saveExtension(ext.id));
+    list.appendChild(box);
+  });
+}
+async function saveI2cPins() {
+  const t = I18N[curLang] || I18N.en;
+  const note = document.getElementById('extI2cNote');
+  const sdaRaw = document.getElementById('extI2cSda').value.trim();
+  const sclRaw = document.getElementById('extI2cScl').value.trim();
+  const body = { sda: sdaRaw === '' ? -1 : parseInt(sdaRaw, 10), scl: sclRaw === '' ? -1 : parseInt(sclRaw, 10) };
+  try {
+    const r = await fetch('/api/extensions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (r.ok) {
+      if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
+      loadExtensions();
+    } else if (note) { note.textContent = j.error || t.extError; note.style.color = '#ef4444'; }
+  } catch (e) { if (note) { note.textContent = t.extError; note.style.color = '#ef4444'; } }
+}
+async function saveExtension(id) {
+  const t = I18N[curLang] || I18N.en;
+  const note = document.getElementById('extNote_' + id);
+  const ext = _extMeta && _extMeta.extensions ? _extMeta.extensions.find(x => x.id === id) : null;
+  if (!ext) return;
+  const body = { id, enabled: !!document.getElementById('extEn_' + id).checked };
+  (ext.config_fields || []).forEach(cf => {
+    const el = document.getElementById('extCfg_' + id + '_' + cf.key);
+    if (!el) return;
+    body[cf.key] = (cf.type === 'bool') ? (el.checked ? 'true' : 'false') : el.value;
+  });
+  try {
+    const r = await fetch('/api/extensions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (r.ok) {
+      if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
+      loadExtensions();
+    } else if (note) {
+      note.textContent = j.error || t.extError; note.style.color = '#ef4444';
+      loadExtensions();
+    }
+  } catch (e) { if (note) { note.textContent = t.extError; note.style.color = '#ef4444'; } }
+}
+function renderExtensionDashboard(s) {
+  const host = document.getElementById('extDashboardCards');
+  if (!host) return;
+  const exts = s.extensions || {};
+  const activeIds = Object.keys(exts).filter(id => exts[id] && exts[id].enabled && exts[id].running);
+  if (activeIds.length === 0) { host.innerHTML = ''; return; }
+  let html = '';
+  activeIds.forEach(id => {
+    const st = exts[id];
+    const meta = (_extMeta && _extMeta.extensions) ? _extMeta.extensions.find(x => x.id === id) : null;
+    const title = meta ? meta.name : id;
+    const vals = st.values || {};
+    const valMeta = meta && meta.values ? meta.values : [];
+    const lines = Object.keys(vals).map(k => {
+      const vm = valMeta.find(x => x.key === k);
+      const v = vals[k];
+      if (vm && vm.is_binary) {
+        return v ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(vm.label) + '</span>' : '';
+      }
+      const unit = vm && vm.unit ? vm.unit : '';
+      const lbl = vm ? vm.label : k;
+      const txt = v == null ? '--' : (typeof v === 'number' ? v.toFixed(1) : String(v));
+      return '<div style="font-size:0.85rem">' + escHtml(lbl) + ': <b>' + escHtml(txt) + '</b>' + (unit ? ' <span class="unit">' + escHtml(unit) + '</span>' : '') + '</div>';
+    }).filter(Boolean).join('');
+    // Not a data-card: these cards follow the pellets card and stay out of the layout editor.
+    html += '<div class="card" data-ext="' + escHtml(id) + '">' +
+      '<div class="card-header"><span>' + escHtml(title) + '</span></div>' +
+      '<div style="display:flex;flex-direction:column;gap:4px">' + (lines || '--') + '</div></div>';
+  });
+  host.innerHTML = html;
+}
+
 applyLang();
 try { showBridgeTab(localStorage.getItem('bridgeTab') || 'bridge-net'); } catch (e) { showBridgeTab('bridge-net'); }
 showPage(currentPage());
+loadExtensions();
 setInterval(tick, 2000);
 setInterval(fetchLogs, 1500);
 tick();
