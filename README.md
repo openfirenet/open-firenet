@@ -17,7 +17,8 @@ No cloud account. No internet dependency. Works on your LAN.
 RIKA stoves use a USB CDC dongle (the "Firenet 2.0" stick) to connect to RIKA's cloud. This project replaces that dongle with an ESP32-S3 that:
 
 - Speaks the same USB CDC protocol as the original dongle, and detects by itself which protocol generation your stove uses (see [Stove compatibility](#stove-compatibility))
-- Connects to your home WiFi
+- Connects to your home Wi-Fi, or to your network by cable on a board with a W5500 Ethernet chip (see [Wired Ethernet](#wired-ethernet-waveshare-esp32-s3-eth))
+- Shows its Wi-Fi status on the Wi-Fi icon of the stove panel (firmware 2.28 and 2.29; with the measured signal strength since bridge firmware 5.4)
 - Exposes a responsive local web interface at `http://open-firenet.local` with direct controls, weekly heating schedule, and live diagnostics
 - Controls **MultiAir 1 & 2** forced-air convection fans on stoves that have them (see [MultiAir compatibility](#multiair-compatibility))
 - Manages the **7-day heating schedule** (14 time slots) and setback / maintenance temperature locally
@@ -30,7 +31,7 @@ RIKA stoves use a USB CDC dongle (the "Firenet 2.0" stick) to connect to RIKA's 
 
 ## Hardware
 
-> **Tested hardware only** — This firmware has only been tested on an ESP32-S3. Other ESP32-S3 boards will likely work. The ESP32-S2 also has native USB OTG and may work but is untested. ESP32, ESP32-C3, and other variants without native USB OTG will not work.
+> **ESP32-S3 only** — The firmware is built for the ESP32-S3 only. Other ESP32 chips (ESP32, ESP32-S2, ESP32-C3, ...) are not supported.
 
 ### Required
 
@@ -55,26 +56,39 @@ The stove acts as USB host; the ESP32-S3 acts as USB device (CDC class, VID `0x3
 
 ### Option 1 — Open Firenet Installer (GUI & CLI — Recommended)
 
-The easiest and recommended way to install, flash, configure, and wirelessly update your Open Firenet dongle on **Windows**, **macOS**, and **Linux** without needing Python, `arduino-cli`, or `esptool`.
+The easiest and recommended way to install, flash, configure, and wirelessly update your Open Firenet bridge on **Windows**, **macOS**, and **Linux** without needing Python, `arduino-cli`, or `esptool`.
 
 Download the standalone executable for your operating system from [**Open Firenet Installer Releases**](https://github.com/openfirenet/open-firenet-installer/releases):
 
-| Operating System | Pre-compiled Standalone Binary |
-|---|---|
-| **Windows (x86_64)** | `open-firenet-installer-windows-x86_64.exe` |
-| **macOS Apple Silicon (M1/M2/M3/M4)** | `open-firenet-installer-macos-arm64` |
-| **macOS Intel (x86_64)** | `open-firenet-installer-macos-x86_64` |
-| **Linux (x86_64)** | `open-firenet-installer-linux-x86_64` |
+| Operating System & Architecture | File | Description |
+|---|---|---|
+| **Linux (Universal)** | `open-firenet-installer-linux-x86_64.AppImage` | AppImage, for all Linux distributions |
+| **Linux (Debian / Ubuntu / Mint)** | `open-firenet-installer-linux-amd64.deb` | Debian package (menu entry and icon) |
+| **Linux (command line)** | `open-firenet-installer-linux-x86_64` | Standalone program |
+| **Windows (x86_64)** | `open-firenet-installer-windows-x86_64.exe` | Standalone `.exe` program |
+| **macOS Apple Silicon (M1/M2/M3/M4)** | `open-firenet-installer-macos-arm64.dmg` | Disk image with the app (recommended) |
+| **macOS Intel (x86_64)** | `open-firenet-installer-macos-x86_64.dmg` | Disk image with the app (recommended) |
+| **macOS Apple Silicon (M1/M2/M3/M4)** | `open-firenet-installer-macos-arm64` | Standalone program |
+| **macOS Intel (x86_64)** | `open-firenet-installer-macos-x86_64` | Standalone program |
+
+The Linux builds need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Linux Mint 21 or later). The installer is not signed with a paid publisher certificate: Windows and macOS warn at the first start, see the [installer's README](https://github.com/openfirenet/open-firenet-installer#-downloads--releases) for what to click.
 
 **Key Capabilities:**
-- 🔍 **Auto-detection**: Automatically discovers connected ESP32-S3 serial ports and scans your local network for existing dongles.
+- 🔍 **Auto-detection**: Automatically discovers connected ESP32-S3 serial ports and scans your local network for existing bridges.
 - 📦 **Automated Downloads & Verification**: Pulls official release binaries and validates integrity via **Minisign** cryptographic signatures and SHA-256 checksums.
 - ⚡ **1-Click Flash**: Safe flashing with choice between *Update* (keeps stored Wi-Fi config) and *Full Factory Reset*.
+- 🧠 **PSRAM detection**: reads the board's PSRAM and installs the PSRAM version of the firmware on boards with 8 or 16 MB of octal PSRAM (see [PSRAM version](#psram-version)).
 - 📶 **USB Wi-Fi Configuration**: Easily set your home Wi-Fi SSID and password over serial.
-- 📡 **Wireless OTA Updates**: Update the dongle remotely over Wi-Fi when already installed on your stove.
+- 📡 **Wireless OTA Updates**: Update the bridge remotely over Wi-Fi when already installed on your stove.
 - 🔑 **Update password** (optional, firmware 4.0): set over USB, then asked for at each wireless update.
 
 👉 Full documentation and source code: [**openfirenet/open-firenet-installer**](https://github.com/openfirenet/open-firenet-installer)
+
+### PSRAM version
+
+Since firmware 5.0, each release has two versions of the firmware: the standard one (`open-firenet-factory.bin`, `open-firenet-ota.bin`) and a PSRAM one (`open-firenet-factory-psram.bin`, `open-firenet-ota-psram.bin`) for boards with 8 or 16 MB of octal PSRAM, such as the ESP32-S3 Pocket Dongle. The PSRAM version keeps the exchange log in the PSRAM (256 kB by default), which leaves more of the internal memory free for the screen, MQTT and the secure connections used for updates.
+
+You do not have to choose: the installer, the firmware update of the bridge's page and the Home Assistant integration install the PSRAM version on such a board, and the standard one on the others. Boards with quad PSRAM (2 MB, such as the ESP32-S3FH4R2 chips) keep the standard version; the Diagnostics tab shows their PSRAM as "quad, not supported". `/api/state` tells which version runs in `device.firmware_variant` (`standard` or `psram`).
 
 ---
 
@@ -150,17 +164,15 @@ Then inside WSL:
    ```powershell
    pip install esptool
    ```
-2. Download the latest `.bin` from [Releases](../../releases) (or build it on Linux/macOS).
+2. Download `open-firenet-factory.bin` from the latest [release](../../releases) (`open-firenet-factory-psram.bin` for a board with 8 or 16 MB of octal PSRAM, see [PSRAM version](#psram-version)).
 3. Find your COM port in Device Manager (e.g. `COM4`).
-4. Flash:
+4. Flash it at address `0x0`:
    ```powershell
    esptool --chip esp32s3 --port COM4 --baud 460800 `
-     --before default-reset --after hard-reset `
-     write-flash --flash-mode dio --flash-freq 80m --flash-size 4MB `
-     0x0000 open-firenet.ino.bootloader.bin `
-     0x8000 open-firenet.ino.partitions.bin `
-     0x10000 open-firenet.ino.bin
+     --before default_reset --after hard_reset `
+     write_flash 0x0 open-firenet-factory.bin
    ```
+   (With esptool 4 from pip, the command is `esptool.py`.) The factory image holds the bootloader, the partition table and the firmware, and covers the whole 4 MB flash: it erases the saved settings, so the bridge starts in [Wi-Fi setup](#first-boot--wifi-provisioning).
 
 > **OTA is the easiest path on Windows** — flash once via serial (Option A or B), then all subsequent updates work over Wi-Fi, with the [Installer](https://github.com/openfirenet/open-firenet-installer) or `./flash.sh --ota <ip>`.
 
@@ -175,8 +187,8 @@ Two ways to provision:
 ### Option A — Captive Portal (smartphone or PC, recommended)
 1. Connect your phone or laptop to the Wi-Fi network **`Open-Firenet-Setup`**.
 2. The captive portal opens automatically (or browse to `http://open-firenet.local` or `http://192.168.4.1`).
-3. Select your 2.4 GHz home Wi-Fi from the scanned networks list, enter your Wi-Fi password, and click **Save / Connect**.
-4. The dongle reboots, connects to your LAN, and becomes available at **`http://open-firenet.local`**.
+3. Select your 2.4 GHz home Wi-Fi from the scanned networks list, enter your Wi-Fi password, and click **Save & Reboot**.
+4. The bridge restarts, connects to your LAN, and becomes available at **`http://open-firenet.local`**.
 
 ### Option B — Serial command (for lab / debugging)
 Connect to the ESP32-S3 serial port (`115200 baud`) and send:
@@ -185,8 +197,8 @@ SETWIFI:YourSSID:YourPassword
 ```
 The SSID ends at the first `:`; everything after it is the password (so a password containing `:` is accepted). Credentials are saved to NVS and the bridge reboots into STA mode.
 
-### Small screen (LilyGO T-Dongle-S3)
-The firmware can drive the 160x80 screen of the LilyGO T-Dongle-S3 (animated logo, then one value per screen). It is **off by default**: other boards may have something else on the pins it uses. Switch it on in **Bridge > Screen** by choosing the board (the page asks twice, then restarts the key); there you also choose which screens are shown, in which order and for how long. The BOOT button shows the next screen. A T-Dongle-S3 whose owner does not want the screen should turn the "Screen on" switch off (`tdongle_off`): the backlight goes off too and the screen settings are locked. With `none` the firmware leaves the pins alone and the panel stays lit grey. To change the choice without the page, send `SETDISPLAY:none`, `SETDISPLAY:tdongle` or `SETDISPLAY:tdongle_off` on the serial port and restart.
+### Small screen (LilyGO T-Dongle-S3, ESP32-S3 Pocket Dongle)
+The firmware can drive the screen of the LilyGO T-Dongle-S3 (160x80) and of the ESP32-S3 Pocket Dongle (0.96", since firmware 5.0): animated logo, then one value per screen. It is **off by default**: other boards may have something else on the pins it uses. Switch it on in **Bridge > Screen** by choosing the board (the page asks twice, then offers to restart the bridge); there you also choose which screens are shown, in which order and for how long. The BOOT button shows the next screen. On one of these boards, an owner who does not want the screen should turn the "Screen on" switch off (`tdongle_off`, `pocket_dongle_off`): the screen is switched off (the T-Dongle-S3's backlight too) and the screen settings are locked. With `none` the firmware leaves the pins alone (on a T-Dongle-S3 the panel then stays lit grey). To change the choice without the page, send `SETDISPLAY:none`, `SETDISPLAY:tdongle`, `SETDISPLAY:tdongle_off`, `SETDISPLAY:pocket_dongle` or `SETDISPLAY:pocket_dongle_off` on the serial port and restart.
 
 ---
 
@@ -196,7 +208,7 @@ The onboard W5500 is supported through the ESP32 core's Ethernet/lwIP driver. En
 other ESP32-S3 boards may use its pins for different peripherals. No additional library is needed.
 
 After flashing this firmware, open Bridge > Network, select **Ethernet (Waveshare ESP32-S3-ETH)**
-in the Connection selector and press **Save and restart**. Confirm the board type twice. Or use the current Wi-Fi address:
+in the Connection selector and press **Save & Reboot**. Confirm the board type twice. Or use the current Wi-Fi address:
 
 ```sh
 curl -X POST http://open-firenet.local/api/ethernet -d board=waveshare_s3_eth
@@ -234,7 +246,7 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
 
 - **Modern glassmorphism UI**: mobile-first, responsive dark theme.
 - **Language selector with flags**: 🇬🇧 English / 🇫🇷 Français / 🇮🇹 Italiano / 🇩🇪 Deutsch / 🇪🇸 Español instant toggle.
-- **Live stove status header**: operational state (Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows a stove error (by name on firmware 2.25, as a number on the others, except "pellet tank empty"), and another one shows when the pellet lid is open.
+- **Live stove status header**: operational state (Off, Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows a stove error (by name on firmware 2.25, as a number on the others, except "pellet tank empty"), and another one shows when the pellet lid is open.
 - **Your own layout of the Stove page**: *Customize the cards* lets you move every block (the state, each metric card, the controls) by dragging it or with arrows, make it narrower or wider, hide the metric cards, and choose 4 to 8 columns. The page is a list of lines, each with its own columns where blocks stack, so cards can sit beside the controls (which keep at least their usual width). While you arrange, the rest of the page is locked so a stray tap changes nothing. The layout is kept in your browser only: nothing is stored on the bridge.
 - **Control Deck ("Stove Controls")** with segmented navigation:
   - **🔥 Direct Controls**:
@@ -271,10 +283,10 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
 </p>
 
 - **Bridge tab** (`/#bridge`), in four tabs:
-  - **Network**: IP, signal strength, Wi-Fi scan, Wi-Fi reconfiguration & reset; **Wi-Fi power saving** (on by default; switch it off if the bridge often loses the Wi-Fi or should answer faster); **access to the page**, the extra names under which the bridge accepts to answer (see [Who can call the API](#who-can-call-the-api))
+  - **Network**: the **Connection** setting (Wi-Fi, or Ethernet on a Waveshare ESP32-S3-ETH, see [Wired Ethernet](#wired-ethernet-waveshare-esp32-s3-eth)); IP, signal strength, Wi-Fi scan, Wi-Fi reconfiguration & reset; **Wi-Fi power saving** (on by default; switch it off if the bridge often loses the Wi-Fi or should answer faster); **access to the page**, the extra names under which the bridge accepts to answer (see [Who can call the API](#who-can-call-the-api))
   - **MQTT**: broker settings and connection status (see [MQTT](#mqtt))
-  - **System**: firmware version, uptime, cause of the last restart, free memory and chip temperature; delay between frames sent to the stove (50 – 600 ms, default 150 ms); **restart** of the bridge
-  - **Screen** (after System): the board with a screen (LilyGO T-Dongle-S3), the screens shown and their order, the time per screen, rotating the picture by 180°, the language of the texts, the backlight level and its dimming after inactivity (see [Small screen](#small-screen-lilygo-t-dongle-s3))
+  - **System**: firmware version, uptime, cause of the last restart, free memory and chip temperature; **firmware update** from the latest release (check, install, optional automatic check; installation only while the stove is off); delay between frames sent to the stove (50 – 600 ms, default 150 ms); size of the history of the exchanges with the stove (16 or 32 kB, 256 kB on the [PSRAM version](#psram-version)); **restart** of the bridge
+  - **Screen** (after System): the board with a screen (LilyGO T-Dongle-S3 or ESP32-S3 Pocket Dongle), the screens shown and their order, the time per screen, rotating the picture by 180°, the language of the texts, the backlight level and its dimming after inactivity (T-Dongle-S3 only: the Pocket Dongle's backlight is not driven by the firmware) (see [Small screen](#small-screen-lilygo-t-dongle-s3-esp32-s3-pocket-dongle))
 
 <p align="center">
   <img src="assets/ui-desktop-bridge-screen.png" alt="Open Firenet Web UI - Bridge tab, Screen: hardware, display settings and the screens shown" width="760">
@@ -285,7 +297,7 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
 </p>
 
 - **Diagnostics tab** (`/#diagnostics`):
-  - **Bridge health**: cause of the last restart, free memory, chip temperature, Wi-Fi disconnections, time since the stove's last message
+  - **Bridge health**: cause of the last restart, free memory and PSRAM, chip temperature, Wi-Fi disconnections, time since the stove's last message
   - **Diagnostic file**: one button downloads a single file to attach to a report (Wi-Fi name and MAC address masked); it includes the delay between frames
   - **Link with the stove**: USB CDC state, packet counters, protocol revision
   - **Exchange log**: real-time console of the raw frames exchanged with the stove, with sanitized WiFi credentials (identical consecutive lines are merged), and its download button
@@ -310,7 +322,7 @@ What matters is the **mainboard firmware version** of the stove (menu Info on th
 | **2.29** (e.g. DOMO, DOMO BACK, PRIMO MULTIAIR, SUMO) | ✅ Supported | All values and settings. A SUMO can be on 2.25 or on 2.29: check its menu Info ([#145](https://github.com/openfirenet/open-firenet/issues/145)) |
 | **2.28** (e.g. LIVO, INDUO II, SONO) | ✅ Supported | All values and settings, MultiAir included (no baking oven on these stoves) |
 | **2.26 / 2.27** (e.g. INDUO) | ✅ Supported | All values and settings (no MultiAir / baking oven on these stoves) |
-| **2.25** (e.g. SUMO) | ⚠️ Partial | Early support (bridge firmware 4.9 or later): the bridge reads the state, temperatures, inputs (pellet lid, external request), warnings and errors, stove model and version, and the counters (pellets burnt, hours, ignitions, errors), and sets the mode, the manual power, the room set point, the reduced set point, the frost protection, the thermostat power level and the weekly schedule (one time range a day, no per-day switch), and starts and stops the stove. Tried on stoves: the mode, the manual power, the room set point, the reduced set point, the frost protection switch, the start, the stop and the weekly schedule. **Not tried on a stove:** the frost protection temperature and the thermostat power level. Room temperature in whole degrees. Please send the diagnostic file if you try it. Protocol notes in [PROTOCOL.md](PROTOCOL.md) |
+| **2.25** (e.g. SUMO) | ✅ Supported | Few reports so far. Bridge firmware 4.9 or later; the stove model, versions and counters from 5.3; the error names, the warnings and the external request from 5.4. The bridge reads the state, temperatures, inputs (pellet lid, external request), warnings and errors, stove model and version, and the counters (pellets burnt, hours, ignitions, errors), and sets the mode, the manual power, the room set point, the reduced set point, the frost protection, the thermostat power level and the weekly schedule (one time range a day, no per-day switch), and starts and stops the stove. Tried on stoves: the mode, the manual power, the room set point, the reduced set point, the frost protection switch, the start, the stop and the weekly schedule. **Not tried on a stove:** the frost protection temperature and the thermostat power level. No MultiAir on 2.25: the bridge has no code to read or set the MultiAir fans of these stoves. Room temperature in whole degrees. Please send the diagnostic file if you try it. Protocol notes in [PROTOCOL.md](PROTOCOL.md) |
 | **Older than 2.25** | ❌ Not supported | No support is planned: have the stove's mainboard updated to 2.25 or later |
 
 ### ANIMO stoves
@@ -348,6 +360,8 @@ The MultiAir settings are displayed in the Web UI when the stove reports one of 
 
 ANIMO numbers its models on its own: on an ANIMO stove the card shows for the AVITO (1), PURE (5) and ADUO (6), which ANIMO sells with MultiAir as an option. On any other model the card is hidden, and a link "My stove has MultiAir: show its settings" brings it up: use it if your stove is equipped and not in this list, and tell us so that we add it.
 
+On a stove with firmware 2.25 the bridge cannot read or set the MultiAir fans (no numeric code for them is known): the commands are ignored.
+
 ---
 
 ## REST API V2
@@ -360,18 +374,23 @@ Open Firenet V2 provides a clean, unified REST JSON API with natural units (temp
 |---|---|---|
 | `/api/state` | GET | **V2 Unified state**: device info, stove telemetry, sensors, controls, and MultiAir / schedule status |
 | `/api/controls` | GET | Current controls in JSON format |
-| `/api/controls` | POST | **Set controls**: accepts clean JSON payload (partial updates supported) |
+| `/api/controls` | POST | **Set controls**: accepts clean JSON payload (partial updates supported). `/api/control` is accepted too |
 | `/api/schedule` | GET | **Weekly schedule**: active toggle, setback temperature, and 14 time slots |
 | `/api/schedule` | POST | Update weekly schedule, slot timings, and setback temperature |
 | `/api/version` | GET | Firmware version, build date, and target platform |
+| `/api/update` | GET / POST | Firmware update from the latest release: status, `{"action": "check"}`, `{"action": "install"}` (only while the stove is off), automatic check settings |
 | `/api/restart` | POST | Software restart of the ESP32 bridge |
+| `/api/scan` | GET | Wi-Fi networks seen by the bridge (the first call starts a scan and answers `202`) |
+| `/api/wifi` | POST | Set the Wi-Fi network (`ssid`, `pass`, form fields), then restart; also selects Wi-Fi instead of Ethernet |
+| `/api/ethernet` | GET / POST | Ethernet board (`none` or `waveshare_s3_eth`), applied after a restart |
 | `/api/access` | GET / POST | Extra names under which the bridge accepts to answer |
 | `/api/wifi_power_saving` | GET / POST | Wi-Fi power saving, on or off |
 | `/api/mqtt` | GET / POST | MQTT settings and connection status |
 | `/api/txgap` | GET / POST | Delay between frames sent to the stove, in ms (50–600, default 150) |
-| `/api/display` | GET / POST | Screens of the bridge's small display (boards that have one): which ones, in which order, seconds per screen |
-| `/api/forget` | POST | Erase Wi-Fi credentials from NVS and reboot into provisioning AP |
-| `/log` | GET | Plain-text live USB CDC debug log |
+| `/api/log_size` | GET / POST | Size of the history of the exchanges with the stove, in kB (16 or 32; 256 on the PSRAM version), applied at the next restart |
+| `/api/display` | GET / POST | Small screen of the bridge (boards that have one): the board, which screens, in which order, seconds per screen |
+| `/api/forget` | POST | Erase the saved settings (Wi-Fi network, MQTT, frame delay, Ethernet board...; the update password stays) and restart into the `Open-Firenet-Setup` network |
+| `/log` | GET | Plain-text log of the exchanges with the stove |
 
 ### Who can call the API
 
@@ -380,6 +399,7 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
 - It answers at its **IP address**, at `open-firenet.local`, and at a name without a dot. Under any other name, for example the one your router gives it, it answers `403` with a JSON that says so (`refused`, `host`, `ip`), until you add that name in the Bridge tab, section "Access to the page".
 - Commands are only accepted on `POST` and `PUT`.
 - Until the stove has sent its settings, a few seconds after the bridge starts, a command is refused with `503` (`stove_not_ready`, with a `Retry-After` header): send it again.
+- On a stove with firmware 2.25, a command with nothing the bridge can send to such a stove is refused with `422` (`not_accepted`).
 
 ### `GET /api/state` example
 
@@ -621,7 +641,7 @@ The status says "Certificate not trusted" when that check fails, and "Secure con
 
 ### Home Assistant discovery
 
-With **Home Assistant discovery** ticked in the MQTT card (off by default), the bridge also publishes the configuration messages of Home Assistant's MQTT integration, under `homeassistant/`: the stove then appears by itself in Home Assistant, as one device with a thermostat (on/off, target temperature, manual / auto / comfort presets), the heating power, the schedule, frost protection and eco mode switches, and the sensors (temperatures, pellets, service countdown, ignitions, on / off cycles, state, error and warning codes). Home Assistant needs its MQTT integration connected to the same broker.
+With **Home Assistant discovery** ticked in the MQTT card (off by default), the bridge also publishes the configuration messages of Home Assistant's MQTT integration, under `homeassistant/`: the stove then appears by itself in Home Assistant, as one device with a thermostat (on/off, target temperature, manual / auto / comfort presets), the heating power, setback temperature, frost protection temperature and room temperature offset settings, the heating schedule, frost protection and eco mode switches, the sensors (room, combustion chamber and board temperatures, pellets consumed, pellet operating hours, split log operating time, service countdown, ignitions, on / off cycles, flue draft fan and pellet auger speeds, actual heating power, air flaps and their target, stove state, error code and sub-code, warning code) and the binary sensors (combustion active, stove error, external request, connected to the stove). Home Assistant needs its MQTT integration connected to the same broker.
 
 Leave it off if you already use the [Open Firenet integration](#home-assistant-integration): you would get the stove twice. The integration remains the most complete way (MultiAir fans, weekly schedule slots, external temperature sensor). Unticking the option removes the entities from Home Assistant.
 
@@ -641,9 +661,11 @@ For Home Assistant, use the official custom integration repository:
 Features:
 - Single-step setup via UI Config Flow (enter `http://open-firenet.local` or IP)
 - Native **Climate** entity with target temperature, presets (`manual`, `auto`, `comfort`) and heating power
+- **Power** switch to start and stop the stove
 - **MultiAir 1 & 2** fans, frost protection, room sensor calibration and bake temperature entities
 - **Weekly schedule**: drawn as a Home Assistant schedule and copied to the stove with one button
 - Sensors and binary sensors for temperatures, state, pellet consumption, errors and warnings
+- **Firmware update** of the bridge from Home Assistant (with the PSRAM version on boards that take it)
 - Local polling of the bridge API, no cloud
 
 See the integration's README for the full list of entities.
