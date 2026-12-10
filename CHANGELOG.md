@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v5.4.0 (2026-12-10)
 
 ### New
 - Thermostat power level (1 to 4, one of the stove's thermostat settings): Stove > Settings shows it and sets it in a "Thermostat" card, together with the room temperature offset (the former "Room temperature offset" card), for stoves with firmware 2.25, 2.28 and 2.29. The API returns it as `thermostat_power_level` in `/api/state` and `/api/controls`, and accepts it under that name. On 2.28 and 2.29 it was not read or sent before. (#175)
