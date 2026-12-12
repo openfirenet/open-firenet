@@ -1,1424 +1,2766 @@
-/*
- * RIKA Firenet 2.0 Bridge — ESP32-S3
- *
- * First boot: the user configures WiFi from the stove screen.
- * The stove sends credentials to the dongle (USB CDC); the dongle saves them
- * to persistent storage and connects. No credentials are compiled in.
- *
- * CDC protocol (ASCII, \n) — confirmed against DOMO v2.29.585.12 binary + live logs.
- */
+// open-firenet.ino — Open Firenet pour ESP32-S3 (reverse-engineering).
+//
+// Rôle : se substituer au dongle officiel. L'ESP32 est DEVICE USB CDC branché sur
+// le poêle (hôte USB) et joue à la fois le dongle ET le serveur local Open Firenet :
+// il interroge le poêle en CDC, expose l'état par une interface web + API REST,
+// et applique les consignes reçues. Toute la logique protocole prouvée est dans
+// firenet_protocol.h / firenet_link.h (testés en g++).
+//
+// Carte : ESP32-S3. FQBN : esp32:esp32:esp32s3 avec USBMode=default (TinyUSB) et
+// CDCOnBoot=cdc. Les logs de debug sortent sur UART0 (Serial0 / port COM/CH343).
+//
+// USB : VID 0x303A / PID 0x819A.
 
+#include <mutex>
+#include <math.h>
+#include <Arduino.h>
+#include <WiFi.h>
+#include "firenet_network.h"
+#include <WebServer.h>
+#include <ArduinoOTA.h>
+#include "firenet_update_task.h"
+#include <Preferences.h>
+#include <ESPmDNS.h>
+#include <DNSServer.h>
 #include "USB.h"
 #include "USBCDC.h"
-#include <WiFi.h>
-#include <WebServer.h>
-#include <ESPmDNS.h>
-#include <ArduinoOTA.h>
-#include <Preferences.h>
-#include "esp_sntp.h"
-#include "esp_wifi.h"
-#include "class/cdc/cdc_device.h"
-#include <Update.h>
+#include "tusb.h"   // écriture CDC directe, sans la condition DTR d'Arduino
+#include "esp_wifi.h"  // connexion STA robuste (méthode open-firenet, coexistence USB)
+#include "firenet_link.h"
+#include "firenet_link_v0.h"
+#include "firenet_v0_map.h"
+#include "firenet_api.h"
+#include "firenet_web_guard.h"
+#include "firenet_crash.h"
+#include "firenet_hcsr04.h"
+#include "esp_core_dump.h"   // summary of the last crash, left in flash by the chip
+#include "esp_app_desc.h"
+#include "firenet_mac.h"
+#include "mbedtls/sha256.h"
+#include "firenet_mqtt.h"
+#include <deque>
+#include "firenet_display_config.h"
+static firenet::DisplayConfig g_dispCfg;   // which screens the small display shows, and in which order
+#include "firenet_display.h"
+static firenet::Display g_display;
+// The screen is driven only on the board the owner chose ("tdongle" or "pocket_dongle"), never by guesswork: other boards may have something
+// else on those pins. Stored in flash, applied at the next restart.
+#if defined(FIRENET_DISPLAY_POCKET_DONGLE)
+static const char* const kDefaultBoard = "pocket_dongle";
+#elif defined(FIRENET_DISPLAY_TDONGLE)
+static const char* const kDefaultBoard = "tdongle";
+#else
+static const char* const kDefaultBoard = "none";
+#endif
+static String g_dispBoard = kDefaultBoard;   // the stored choice
+static bool g_dispActive = false;            // the display task is running (decided at boot)
+static String g_dispBootBoard = kDefaultBoard; // the choice the running firmware started with
+#include "mqtt_client.h"   // esp-mqtt, Espressif's MQTT client shipped with the ESP32 core
+#include "esp_crt_bundle.h" // public certificate authorities, to verify a broker reached over TLS
+#include "web_ui.h"
+#include "firenet_extension_manager.h"
 
-#define RIKA_VID       0x303A
-#define RIKA_PID       0x819A
-#define NTP_SERVER     "pool.ntp.org"
-#define LOG_MAX_CHARS  32768
-#define FIRMWARE_VERSION "1.0.0"
+#ifndef FIRENET_EXT_DUMMY
+#define FIRENET_EXT_DUMMY 0
+#endif
+#if FIRENET_EXT_DUMMY
+#include "firenet_dummy_extension.h"
+static firenet::DummyExtension g_dummyExt;
+#endif
+static firenet::ExtensionManager g_extMgr;
 
+
+// Types used in function signatures are declared here, ahead of every function: the Arduino builder inserts its
+// generated prototypes before the first function of the sketch.
+// Base settings sent to the stove by applyControlPairs().
+struct AppliedControls { long on, mode, stage, room; bool sent; };   // sent: false when the command was refused
+
+// MQTT settings (the logic is further down, in the MQTT section).
+struct MqttSettings {
+  bool enabled = false; String host; uint16_t port = 1883; String user, pass, base = "openfirenet"; bool discovery = false;
+  bool tls = false;    // encrypted connection (MQTT over TLS, usually port 8883)
+  String ca;           // optional: certificate (PEM) of the authority that signed the broker's certificate
+};
+static MqttSettings g_mqttCfg;
+static volatile bool g_mqttConnected = false;
+// Bytes from the stove lost because the USB receive buffer was full, since boot (see onUsbCdcRxOverflow).
+static volatile uint32_t g_stoveRxDropped = 0;
+
+static String jsonHealth(bool forMqtt);   // defined with the bridge health code
+static String g_otaHash;                  // SHA-256 of the update password, empty when none (see loadOtaPassword)
+// Wi-Fi power saving (modem sleep), the owner's choice in the Bridge tab (issue #82). On, the default: the chip
+// sleeps between the access point's beacons, so it runs cooler and draws less from the stove's USB port, and an
+// answer can wait up to a quarter of a second. Off: it answers at once; for networks on which the bridge keeps
+// dropping. The setting goes through the Wi-Fi library, which applies its own value when the station starts.
+static bool g_wifiPowerSaving = true;
+struct MqttCommand { std::string topic, payload; };
+
+using firenet::Hcsr04Config;
+struct Hcsr04Reading {
+  bool valid = false, alert = false;
+  float distanceCm = 0, heightCm = 0;
+  int fillPercent = 0;
+};
+static Hcsr04Config g_hcsr04Cfg;
+static Hcsr04Reading g_hcsr04Reading;
+static portMUX_TYPE g_hcsr04Mux = portMUX_INITIALIZER_UNLOCKED;
+static bool g_hcsr04TaskStarted = false;
+
+static constexpr char HCSR04_PIN_OWNER[] = "hcsr04";
+static std::mutex g_hcsr04Gpio;
+
+static bool hcsr04PinsAvailable(const Hcsr04Config& cfg) {
+  if (cfg.triggerPin == cfg.echoPin) return false;
+  const auto& pins = g_extMgr.pinRegistry();
+  for (int pin : {cfg.triggerPin, cfg.echoPin}) {
+    const char* owner = pins.getOwner(pin);
+    if (!pins.isAvailable(pin) && (!owner || strcmp(owner, HCSR04_PIN_OWNER) != 0)) return false;
+  }
+  return true;
+}
+
+// The loop owns the pin registry. Wait for any in-flight measurement before releasing its GPIOs.
+static void applyHcsr04Config(const Hcsr04Config& cfg) {
+  std::lock_guard<std::mutex> lock(g_hcsr04Gpio);
+  auto& pins = g_extMgr.pinRegistry();
+  if (g_hcsr04Cfg.enabled) {
+    pinMode(g_hcsr04Cfg.triggerPin, INPUT);
+    pins.releaseByOwner(HCSR04_PIN_OWNER);
+  }
+  if (cfg.enabled) {
+    pins.reserve(cfg.triggerPin, HCSR04_PIN_OWNER);
+    pins.reserve(cfg.echoPin, HCSR04_PIN_OWNER);
+    pinMode(cfg.triggerPin, OUTPUT);
+    digitalWrite(cfg.triggerPin, LOW);
+    pinMode(cfg.echoPin, INPUT);
+  }
+  portENTER_CRITICAL(&g_hcsr04Mux);
+  g_hcsr04Cfg = cfg;
+  g_hcsr04Reading = Hcsr04Reading{};
+  portEXIT_CRITICAL(&g_hcsr04Mux);
+}
+
+static void hcsr04Measure() {
+  std::lock_guard<std::mutex> lock(g_hcsr04Gpio);
+  const Hcsr04Config& cfg = g_hcsr04Cfg;
+  if (!cfg.enabled) return;
+
+  digitalWrite(cfg.triggerPin, LOW);
+  delayMicroseconds(2);
+  digitalWrite(cfg.triggerPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(cfg.triggerPin, LOW);
+  const unsigned long duration = pulseIn(cfg.echoPin, HIGH, 30000UL);
+  Hcsr04Reading reading;
+  const float distance = duration ? duration / 58.0f : 0.0f;
+  if (distance >= 2.0f && distance <= 400.0f) {
+    reading.valid = true;
+    reading.distanceCm = distance;
+    reading.heightCm = constrain((float)cfg.maxHeightCm - distance,
+                                 (float)cfg.minHeightCm, (float)cfg.maxHeightCm);
+    reading.fillPercent = firenet::hcsr04FillPercent(distance, cfg.fullDistanceCm, cfg.maxHeightCm);
+    reading.alert = reading.heightCm <= cfg.alertHeightCm;
+  }
+  portENTER_CRITICAL(&g_hcsr04Mux);
+  g_hcsr04Reading = reading;
+  portEXIT_CRITICAL(&g_hcsr04Mux);
+}
+
+static void hcsr04Task(void*) {
+  for (;;) {
+    hcsr04Measure();
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+}
+
+// Avec CDCOnBoot=default (désactivé), le core ne démarre pas l'USB de lui-même :
+// on instancie le CDC et on fixe VID/PID AVANT USB.begin(). Serial = UART0 (debug).
+USBCDC USBSerial;
+
+SET_LOOP_TASK_STACK_SIZE(12 * 1024);   // loop() was left with 1.3 kB of its 8 kB at rest, measured on the T-Dongle-S3
+
+// --------------------------------------------------------- version & config USB
+#ifndef OPENFIRENET_VERSION
+#define OPENFIRENET_VERSION "5.4.0"
+#endif
+
+// Identifiants USB Open Firenet
+#define OPENFIRENET_USB_VID 0x303A
+#define OPENFIRENET_USB_PID 0x819A
+
+// USBSerial = CDC TinyUSB (lien poêle) ; DBG = UART0 (port COM/CH343, logs).
+#define DBG Serial
+#define STOVE USBSerial
+
+// --------------------------------------------------------------- WiFi / état
 Preferences prefs;
-USBCDC      USBSerial;
-WebServer   server(80);
-String      webLog;
+WebServer   web(80);
+DNSServer   dnsServer;
+String      wifiSsid, wifiPass, apPass;
+static volatile uint32_t g_wifiConnectAt = 0;   // connect STA différé (méthode open-firenet)
+// Reconnection (issue #82). The library's own automatic reconnection is off (see setup), so each time the Wi-Fi
+// drops or an attempt fails, the next attempt is scheduled here: after 1 s, then 5 s, then every 30 s, without
+// ever giving up. The delay goes back to 1 s once an address is obtained.
+static volatile uint32_t g_wifiRetryMs = 1000;
+static volatile bool     g_leaveApMode = false;   // the Wi-Fi came back while the setup access point was up
+static String g_ethBoard = "none";
+static bool     g_isApMode = false;
+static bool     g_staConnected = false;
+static uint32_t g_staStart = 0;
+bool        writeEnabled = true;    // Open Firenet : consignes actives directement
 
-// ── Credentials (stored in ESP32 NVS, never hard-coded) ──────────────────────
-String wifiSsid, wifiPass, wifiSsidHex;
-String stoveId   = "0000000";
-String stoveToken = "00000000";
-bool   provisioningMode = true;   // true until a WiFi SSID is stored
-
-// ── Setpoints sent to the stove ───────────────────────────────────────────────
-// tempRoomTarget is ×10 on the wire (220 = 22.0°C, stove range: 140–280)
-String desiredControls = "onOff=0; operatingMode=1; heatingPower=50; tempRoomTarget=160;";
-
-// ── Sensors (POST_SENSORS multi-line) ────────────────────────────────────────
-struct SensorEntry { String key; String val; };
-#define MAX_SENSORS 32
-SensorEntry sensors[MAX_SENSORS];
-int  sensorCount = 0;
-String lastSensorsRaw, lastControlsRaw;
-
-// ── Protocol state ────────────────────────────────────────────────────────────
-bool mainLoopActive = false, phase2Done = false;
-bool rtcSynced = false, ntpDone = false;
-bool needsRearm = false, pollInProgress = false, pendingControlsWrite = true;
-bool pendingPostControls = false;
-int  postControlsPos = 0;  // positional index in POST_CONTROLS
-int stoveOnOff = -1, stoveOpMode = -1, stovePower = -1, stoveTempTarget = -1;
-bool ctrlAutoSynced = false;  // first POST_CONTROLS → auto-sync desiredControls
-
-// WiFi reconnect backoff
-unsigned long wifiNextRetryMs = 0;
-unsigned long wifiRetryDelayMs = 5000;  // 5s → 10s → 20s → ... → 600s max
-unsigned long wifiConnectPendingAt = 0;
-bool serverStarted = false;
-unsigned long lastHeartbeatMs = 0, phase1SentAt = 0;
-unsigned long phase2GetSentAt = 0, phase2EchoAt = 0;
-unsigned long lastPollMs = 0, lastSensorPollMs = 0, lastCDCKeepaliveMs = 0;
-int phase1EchoCount = 0;
-
-// ── Incoming GET_CDCDEVICE_STATUS stove→dongle (WiFi provisioning) ───────────
-bool   pendingCredFrame = false;
-int    credFieldIdx     = 0;
-String credSsidHex, credWpa2, credId, credToken;
-
-// ── Parsing POST_CDCDEVICE_STATUS echo from stove (Phase 1 + keepalive) ──────
-bool   parsePh1Echo = false;
-int    ph1FieldIdx  = 0;
-String ph1SsidHex, ph1Wpa2, ph1Id, ph1Token;
-bool   pendingPostSensors = false;
-int    pendingSensorIdx   = 0;
-
-// ── WiFi scan ────────────────────────────────────────────────────────────────
-bool scanRequested    = false;
-bool scanBusy         = false;
-bool scanAwaitingGNF  = false;
-String cachedNetworksMsg;
-unsigned long lastProactiveScanMs = 0;
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Prototypes de fonctions
-// ─────────────────────────────────────────────────────────────────────────────
-void addLog(const String& msg);
-void sendRaw(const String& msg);
-void sendStove(const String& msg);
-String ssidToHex(const String& ssid);
-String hexToSsid(const String& hex);
-void saveAndConnect(const String& ssidHex, const String& pass, const String& id, const String& token);
-void parseDesiredControls(int &dc_onOff, int &dc_opMode, int &dc_power, int &dc_target);
-void syncCtrlFromStove();
-void sendGetControls();
-String buildFields(bool full, int symbol = -1);
-void sendPostCDCStatus(bool full);
-void sendGetCDCStatus(bool full, int symbol = -1);
-void startNTP();
-String buildRTCTimestamp();
-void parseSensors(const String& raw);
-void processStoveCommand(const String& raw);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
-void addLog(const String& msg) {
-  unsigned long ms = millis();
-  char ts[16];
-  snprintf(ts, sizeof(ts), "[%lu.%01lu] ", ms / 1000, (ms % 1000) / 100);
-  String entry = String(ts) + msg;
-  Serial.println(entry);
-  webLog += entry + "\n";
-  if (webLog.length() > LOG_MAX_CHARS)
-    webLog.remove(0, webLog.length() - LOG_MAX_CHARS);
+// Lectures positionnelles. MÉCANISME PROUVÉ :
+// le poêle émet UNE position par NOM enregistré dans GET_SENSORS.
+// Sans nom, il n'émet que son jeu par défaut (1 capteur / 5 contrôles).
+// -> pour lire les positions hautes il FAUT enregistrer autant de noms. Le poêle
+// ignore le texte des noms, seule la position compte.
+static std::vector<std::string> SENSOR_NAMES;
+static std::vector<std::string> CONTROL_NAMES;
+static void buildNames() {
+  // Registering more names has no benefit past 88: the stove's real internal
+  // array caps out at 88 slots (confirmed live 2026-09-18, see PROTOCOL.md).
+  for (int i = 0; i < 88; i++) SENSOR_NAMES.push_back(firenet::sensName(i));
+  // DOMO / 2.28 / 2.29 registration: control records 0..32 (up to roomSensorPower, the thermostat power level). The five
+  // debug records after it are not registered: the stove applies them from its own values at each write.
+  for (int i = 0; i < 33; i++) CONTROL_NAMES.push_back(firenet::ctrlName(i));
 }
 
-void sendRaw(const String& msg) {
-  const char* buf = msg.c_str();
-  size_t rem = msg.length(), tot = 0;
-  while (rem > 0) {
-    uint32_t av = tud_cdc_n_write_available(0);
-    if (av > 0) {
-      uint32_t n = tud_cdc_n_write(0, buf + tot, rem < av ? rem : av);
-      tud_cdc_n_write_flush(0);
-      tot += n; rem -= n;
-    } else delay(1);
-    yield();
-  }
+// Current value of a sensor / control: by name (every record is named once registered), else by its position in the
+// DOMO-indexed vectors, else the given default.
+static long sensorValue(const firenet::StoveModel& m, const char* name, long def) {
+  auto it = m.sensors.find(name); if (it != m.sensors.end()) return it->second;
+  int i = firenet::sensIndexByName(name);
+  return (i >= 0 && (size_t)i < m.sensors_pos.size()) ? m.sensors_pos[i] : def;
+}
+// Whether the stove has sent this sensor since the link came up (by name, or at its position in the list).
+static bool sensorKnown(const firenet::StoveModel& m, const char* name) {
+  if (m.sensors.count(name)) return true;
+  int i = firenet::sensIndexByName(name);
+  return i >= 0 && (size_t)i < m.sensors_pos.size();
+}
+static long controlValue(const firenet::StoveModel& m, const char* name, long def) {
+  auto it = m.controls.find(name); if (it != m.controls.end()) return it->second;
+  int i = firenet::ctrlIndexByName(name);
+  return (i >= 0 && (size_t)i < m.controls_pos.size()) ? m.controls_pos[i] : def;
 }
 
-void sendStove(const String& msg) {
-  sendRaw(msg);
-  int nl = msg.indexOf('\n');
-  String p = nl > 0 ? msg.substring(0, nl) : msg;
-  addLog(">>> " + p + (msg.length() > (size_t)(p.length()+1) ? " [+" + String(msg.length()) + "B]" : ""));
-}
+// --------------------------------------------------------- liaison protocole
+firenet::DongleLink* g_link = nullptr;
+firenet::LinkV0Probe* g_v0 = nullptr;   // read-only trial for stoves on firmware 2.25 (issue #110)
+static uint32_t lastPoll = 0;
 
-String ssidToHex(const String& ssid) {
-  String h;
-  for (int i = 0; i < (int)ssid.length(); i++) {
-    char b[3]; sprintf(b, "%02X", (uint8_t)ssid[i]); h += b;
-  }
-  return h;
-}
-
-String hexToSsid(const String& hex) {
-  String s;
-  for (int i = 0; i + 1 < (int)hex.length(); i += 2)
-    s += (char)strtol(hex.substring(i, i + 2).c_str(), nullptr, 16);
-  return s;
-}
-
-void saveAndConnect(const String& ssidHex, const String& pass,
-                    const String& id,      const String& token) {
-  if (ssidHex.length() == 0 || pass.length() == 0) {
-    addLog("PROV: empty credentials, ignored");
+static void txToStove(const uint8_t* d, size_t n) {
+  // The stove (USB host, Atmel AVR32) expects short packets (< 64 bytes): frames are cut into pieces of at most
+  // 32 bytes, each written and flushed at once, as the official stick did.
+  // Exception: a version frame that fits in one short packet is sent whole. Cut in two (32 + 27 bytes, 2 ms
+  // apart), a SONO 2.28 recorded another version than the one announced (APP=1, REV=0 instead of 112 / 13301:
+  // read in its status reply) and then offered a stick update ("FIRENET UPDATE") as soon as it got our status;
+  // sent whole, it records 112 / 13301 and links normally (issue #4, logs of 2026-10-06). How the stove mixes
+  // the two pieces was not read in its code. A DOMO 2.29 records the right version either way (same day). The
+  // INDUO 2.26 / 2.27 frame (74 bytes) does not fit and stays cut as before.
+  if (n < 64 && n > 13 && memcmp(d, "GET_CDCDEVICE", 13) == 0 && memmem(d, n, "_VERSION=", 9) != nullptr) {
+    uint32_t start = millis();
+    while (tud_cdc_n_write_available(0) < n && (millis() - start) < 200) delay(1);
+    uint32_t w = tud_cdc_n_write(0, d, n);
+    tud_cdc_n_write_flush(0);
+    if (w != n) DBG.printf("[txToStove] ERR version frame: sent only %u/%u bytes!\n", (unsigned)w, (unsigned)n);
     return;
   }
-  String ssid = hexToSsid(ssidHex);
-  bool ssidValid = ssid.length() > 0;
-  for (int i = 0; i < (int)ssid.length() && ssidValid; i++) {
-    if ((uint8_t)ssid[i] < 0x20 || (uint8_t)ssid[i] > 0x7E) ssidValid = false;
+  size_t off = 0;
+  while (off < n) {
+    size_t chunk = min((size_t)32, n - off);
+    uint32_t start = millis();
+    while (tud_cdc_n_write_available(0) < chunk && (millis() - start) < 200) {
+      delay(1);
+    }
+    uint32_t w = tud_cdc_n_write(0, d + off, chunk);
+    tud_cdc_n_write_flush(0);
+    off += w;
+    delay(2);
+    if (w == 0) break;
   }
-  if (!ssidValid) {
-    addLog("PROV: non-ASCII SSID after decode (hex=" + ssidHex.substring(0,20) + ") → ignored");
-    return;
-  }
-  prefs.putString("ssid",  ssid);
-  prefs.putString("pass",  pass);
-  if (id.length())    { prefs.putString("id",    id);    stoveId    = id;    }
-  if (token.length()) { prefs.putString("token", token); stoveToken = token; }
-
-  wifiSsid    = ssid;
-  wifiPass    = pass;
-  wifiSsidHex = ssidHex;
-  provisioningMode = false;
-
-  addLog("PROV OK: SSID=\"" + ssid + "\" → WiFi WPA2/WPA3 connect");
-  WiFi.persistent(false);
-  WiFi.setAutoReconnect(false);
-  wifiRetryDelayMs = 5000;
-  wifiNextRetryMs  = 0;
-  WiFi.setTxPower(WIFI_POWER_17dBm);
-  esp_wifi_set_max_tx_power(68);
-  addLog("WiFi MAC: " + WiFi.macAddress());
-  {
-    wifi_config_t conf = {};
-    memcpy(conf.sta.ssid,     ssid.c_str(), min(ssid.length(), (size_t)32));
-    memcpy(conf.sta.password, pass.c_str(), min(pass.length(), (size_t)64));
-    conf.sta.threshold.authmode  = WIFI_AUTH_OPEN;
-    conf.sta.pmf_cfg.capable     = true;
-    conf.sta.pmf_cfg.required    = false;
-    esp_wifi_set_config(WIFI_IF_STA, &conf);
-  }
-  esp_wifi_set_max_tx_power(68);
-  wifiConnectPendingAt = millis() + 500;
-}
-
-void parseDesiredControls(int &dc_onOff, int &dc_opMode, int &dc_power, int &dc_target) {
-  dc_onOff = 0; dc_opMode = 1; dc_power = 30; dc_target = 190;
-  auto extractField = [&](const char* name) -> int {
-    int idx = desiredControls.indexOf(name);
-    if (idx < 0) return -1;
-    int eq = desiredControls.indexOf('=', idx);
-    if (eq < 0) return -1;
-    int sc = desiredControls.indexOf(';', eq);
-    return (sc >= 0) ? desiredControls.substring(eq+1, sc).toInt() : desiredControls.substring(eq+1).toInt();
-  };
-  int v;
-  if ((v = extractField("onOff=")) >= 0) dc_onOff = v;
-  if ((v = extractField("operatingMode=")) >= 0) dc_opMode = v;
-  if ((v = extractField("heatingPower=")) >= 0) dc_power = v;
-  if (dc_power < 50) dc_power = 50;
-  if ((v = extractField("tempRoomTarget=")) >= 0) dc_target = v;
-}
-
-void syncCtrlFromStove() {
-  if (ctrlAutoSynced) return;
-  if (stoveTempTarget < 0) return;
-  if (stoveOnOff >= 0 && stoveOpMode >= 0 && stovePower >= 0) {
-    ctrlAutoSynced = true;
-    int syncPower = (stovePower < 50) ? 50 : stovePower;
-    desiredControls = "onOff=" + String(stoveOnOff) +
-                      "; operatingMode=" + String(stoveOpMode) +
-                      "; heatingPower=" + String(syncPower) +
-                      "; tempRoomTarget=" + String(stoveTempTarget) + ";";
-    prefs.putString("ctrl", desiredControls);
-    addLog("--- ctrl full-sync: " + desiredControls);
-    return;
-  }
-  int dc_onOff, dc_opMode, dc_power, dc_target;
-  parseDesiredControls(dc_onOff, dc_opMode, dc_power, dc_target);
-  if (dc_target != stoveTempTarget) {
-    desiredControls = "onOff=" + String(dc_onOff) +
-                      "; operatingMode=" + String(dc_opMode) +
-                      "; heatingPower=" + String(dc_power) +
-                      "; tempRoomTarget=" + String(stoveTempTarget) + ";";
-    prefs.putString("ctrl", desiredControls);
-    addLog("--- ctrl partial-sync target=" + String(stoveTempTarget) + " (" +
-           String(stoveTempTarget/10) + "." + String(stoveTempTarget%10) + "°C)");
+  if (off != n) {
+    DBG.printf("[txToStove] ERR sent only %u/%u bytes!\n", (unsigned)off, (unsigned)n);
+  } else if (n > 64) {
+    DBG.printf("[txToStove] OK %u bytes sent (short packets)\n", (unsigned)off);
   }
 }
+static uint32_t nowMs() { return millis(); }
 
-void sendGetControls() {
-  int dc_onOff, dc_opMode, dc_power, dc_target;
-  parseDesiredControls(dc_onOff, dc_opMode, dc_power, dc_target);
-  String line1 = "GET_CONTROLS=1; onOff=12201; operatingMode=" + String(dc_onOff) +
-                 "; heatingPower=" + String(dc_opMode) +
-                 "; tempRoomTarget=" + String(dc_power) + ";";
-  String line2 = "=" + String(dc_target) + ";";
-  sendStove(line1 + "\r\n" + line2 + "\r\n");
-  addLog(">>> " + line1 + " / " + line2);
-}
-
-String buildFields(bool full, int symbol) {
-  if (symbol < 0) symbol = provisioningMode ? 5 : 4;
-  static String cachedIP = "";
-  static int    cachedRssi = -60;
-  if (WiFi.status() == WL_CONNECTED) {
-    cachedIP = WiFi.localIP().toString();
-    int r = WiFi.RSSI(); if (r != 0) cachedRssi = r;
+static const char* rikaModelName(long modelId) {
+  switch (modelId) {
+    case 1:  return "INDUO";
+    case 2:  return "TOPO";
+    case 3:  return "ROCO";
+    case 4:  return "ROCO MULTIAIR";
+    case 5:  return "ROCO RAO";
+    case 6:  return "KAPO";
+    case 7:  return "MIRO";
+    case 8:  return "COMO";
+    case 9:  return "REVO";
+    case 10: return "INTERNO";
+    case 11: return "FILO";
+    case 12: return "SUMO";
+    case 13: return "DOMO";
+    case 14: return "CORSO";
+    case 15: return "INDUO II";
+    case 16: return "REVIVO";
+    case 17: return "PARO";
+    case 18: return "LIVO";
+    case 19: return "COMO II";
+    case 20: return "REVO II";
+    case 21: return "COSMO";
+    case 22: return "SONO";
+    case 23: return "DOMO BACK";
+    case 24: return "PK E";
+    case 25: return "SUMO MULTIAIR";
+    case 26: return "CONNECT";
+    case 29: return "PRIMO MULTIAIR";
+    default: return "RIKA";
   }
-  String ip  = full ? cachedIP : "";
-  String mac = full ? WiFi.macAddress() : "";
+}
+// ANIMO, RIKA's second make, numbers its models on its own, from 1: the ANIMO part of the model table of RIKA's
+// ComponentTest firmware 2.29 (AVITO, AVSLM, AVRAO, ADEVO, PURE, ADUO, AMITO, ARND, ADUO_2). Model 5 is the PURE of
+// issue #112.
+static const char* animoModelName(long modelId) {
+  switch (modelId) {
+    case 1: return "AVITO";
+    case 2: return "AVITO SLIM";
+    case 3: return "AVITO RAO";
+    case 4: return "ADEVO";
+    case 5: return "PURE";
+    case 6: return "ADUO";
+    case 7: return "AMITO";
+    case 8: return "ARONDO";
+    case 9: return "ADUO 2";
+    default: return nullptr;
+  }
+}
+// fabNumber is the make the stove is set to ("Fabrikat": 1 = RIKA, 2 = ANIMO). An ANIMO model missing from the table keeps
+// the RIKA name of its number.
+static const char* getStoveModelName(long modelId, long make = 1) {
+  if (make == 2) {
+    const char* animo = animoModelName(modelId);
+    if (animo) return animo;
+  }
+  return rikaModelName(modelId);
+}
+static const char* getStoveBrand(long make) { return make == 2 ? "ANIMO" : "RIKA"; }
 
-  String s;
-  s += "0\n";
-  s += "1\n";
-  s += "0\n";
-  s += "0\n";
-  s += (full ? "1\n" : "0\n");
-  s += String(symbol) + "\n";
-  s += "0\n";
-  s += "999\n";
-  s += "201\n";
-  s += "12201\n";
-  s += (full ? "229\n" : "0\n");
-  s += (full ? String(cachedRssi) + "\n" : "0\n");
-  s += (full ? stoveId    + "\n" : "\n");
-  s += (full ? stoveToken + "\n" : "\n");
-  s += "3\n";
-  s += (full && wifiSsidHex.length() ? wifiSsidHex + "\n" : "\n");
-  s += (full && wifiPass.length()    ? wifiPass    + "\n" : "\n");
-  s += (full ? ip  + "\n" : "\n");
-  s += (full ? mac + "\n" : "\n");
-  s += "1\n";
-  return s;
+// ------------------------------------------------------------------- API web V2
+// Name, label and "is burning" of a main state code (with its sub-state, which tells "off" from "standby").
+//
+// Wood operation of a combined stove (issue #89), read on an INDUO on firmware 2.30: log check = 11 (after the door
+// was opened in standby), 13 (after ignition), 14 (after control mode); split log mode = 20 and 21; 21 with
+// sub-state 12 is shown by the stove as "put on split logs" or as "do not put log", which these two codes do not
+// tell apart. Codes 16, 17 and 50 are log checks too in the table of the community integration for RIKA's cloud
+// (Fockaert/rika-firenet-custom-component); nobody reported them from a stove yet.
+// "Put on split logs" against "do not put logs": the mainboard does not tell them apart, the touch display does. Read
+// in the touch application (2.28.500.02 fn 0x9d04f078, same constants in 2.29.534.04): it compares a value with 351
+// and 300 -- 351 and above "split log mode", 300 to 350 "put on split logs", below 300 "do not put logs". That
+// value is taken here to be the combustion chamber temperature, which the two files of issue #89 fit (559 in split
+// log mode, 213 at "do not put log") without proving it. Not reproduced: the display's eco thresholds (331 / 280)
+// and a flag that keeps "split log mode" between 300 and 350.
+// Off against standby, read on a DOMO on firmware 2.29: main state 1 with sub-state 0 while the stove is switched
+// off, sub-state 3 once it is switched on and waits for a heat demand.
+static void mainStateNames(long mainSt, long subState, long flameTemp, const char*& stName, const char*& stLabel, bool& isBurning) {
+  stName = "unknown"; stLabel = "Unknown"; isBurning = false;
+  switch (mainSt) {
+    case 0: stName = "off"; stLabel = "Off"; break;
+    case 1:
+      if (subState == 0) { stName = "off"; stLabel = "Off"; }
+      else               { stName = "standby"; stLabel = "Standby"; }
+      break;
+    case 2: stName = "ignition"; stLabel = "Ignition"; isBurning = true; break;
+    case 3: stName = "flame_start"; stLabel = "Flame Start"; isBurning = true; break;
+    case 4: stName = "heating"; stLabel = "Heating"; isBurning = true; break;
+    case 5: stName = "cleaning"; stLabel = "Grate Cleaning"; isBurning = true; break;
+    case 6: stName = "burn_off"; stLabel = "Burn Off"; isBurning = true; break;
+    case 7: stName = "splitlog"; stLabel = "Split Log"; isBurning = true; break;
+    case 11: case 13: case 14: case 16: case 17: case 50:
+      stName = "splitlog_check"; stLabel = "Split Log Check"; break;
+    case 20: case 21:
+      stName = "splitlog"; stLabel = "Split Log"; isBurning = true;
+      if (mainSt == 21 && subState == 12) {
+        if (flameTemp < 300)       { stName = "splitlog_no_refuel"; stLabel = "Do Not Put Logs"; }
+        else if (flameTemp <= 350) { stName = "splitlog_refuel";    stLabel = "Put On Split Logs"; }
+      }
+      break;
+  }
 }
 
-void sendPostCDCStatus(bool full) {
-  String msg = "POST_CDCDEVICE_STATUS=0;\n";
-  msg += buildFields(full);
-  msg += "-------\n";
-  sendRaw(msg);
-  addLog(">>> POST_CDCDEVICE_STATUS(" + String(full?"full":"blank") + ") [+" + String(msg.length()) + "B]");
-}
+// The "stove", "sensors" and "controls" objects, shared by /api/state and by MQTT (same names, same units).
+static String jsonStoveSections() {
+  const auto& m = g_link->model();
 
-void sendGetCDCStatus(bool full, int symbol) {
-  String msg = "GET_CDCDEVICE_STATUS=0;\n";
-  msg += buildFields(full, symbol);
-  msg += "0\n0\n0\n";
-  sendRaw(msg);
-  addLog(">>> GET_CDCDEVICE_STATUS(" + String(full?"full":"blank") + (symbol >= 0 ? " sym="+String(symbol) : "") + ") [+" + String(msg.length()) + "B]");
-}
+  long rTemp    = sensorValue(m, "roomTemp", 0);
+  long fTemp    = sensorValue(m, "flame", 0);
+  long bTemp    = sensorValue(m, "boardSensor", 0);
+  long mainSt   = sensorValue(m, "mainState", 1);
+  long sState   = sensorValue(m, "subState", 0);
+  long pTotal   = sensorValue(m, "pelletsTotal", 0);
+  long pHours   = sensorValue(m, "pelletHours", 0);
+  long logMin   = sensorValue(m, "logRuntime", 0);   // minutes, unlike pelletHours (a combined stove reports both; others send 0)
+  long sCount   = sensorValue(m, "serviceCountdown", 700);
+  // The counters are null until the stove has sent them: a 0 after a restart would be taken by Home Assistant for a reset of the
+  // counter and added to its statistics (issue #64).
+  char pTotalS[16] = "null", pHoursS[16] = "null", logMinS[16] = "null", logHoursS[16] = "null", sCountS[16] = "null";
+  if (sensorKnown(m, "pelletsTotal")) snprintf(pTotalS, sizeof pTotalS, "%ld", pTotal);
+  if (sensorKnown(m, "pelletHours")) snprintf(pHoursS, sizeof pHoursS, "%ld", pHours);
+  if (sensorKnown(m, "logRuntime")) { snprintf(logMinS, sizeof logMinS, "%ld", logMin); snprintf(logHoursS, sizeof logHoursS, "%ld", logMin / 60); }
+  if (sensorKnown(m, "serviceCountdown")) snprintf(sCountS, sizeof sCountS, "%ld", sCount);
+  // Lifetime counters of the stove's Info menu: ignitions and on / off cycles (null until the stove has sent them).
+  char ignCountS[16] = "null", onOffCyclesS[16] = "null";
+  if (sensorKnown(m, "ignitionCount")) snprintf(ignCountS, sizeof ignCountS, "%ld", sensorValue(m, "ignitionCount", 0));
+  if (sensorKnown(m, "onOffCycles")) snprintf(onOffCyclesS, sizeof onOffCyclesS, "%ld", sensorValue(m, "onOffCycles", 0));
+  long idFan    = sensorValue(m, "idFanMeas", 0);
+  long auger    = sensorValue(m, "augerSet", 0);
+  // The power the stove really runs at (inputCurrentStagePID). In comfort mode it sets it itself from the room
+  // temperature, whatever "power_percent" says. Outside heating and grate cleaning the stove keeps the last value
+  // it had (seen on firmware 2.29: 78 all through an ignition), so 0 is reported there.
+  long powerNow = (mainSt == 4 || mainSt == 5) ? sensorValue(m, "stageCur", 0) : 0;
+  long errMask  = sensorValue(m, "errMask32", 0);
+  long errSub   = sensorValue(m, "errSub", 0);
+  // Stove identity: only what the stove itself reported. Before its first sensor post these are null (they used to
+  // default to a DOMO 2.29, which looked like real data on a stove that was not linked at all).
+  long modelId  = sensorValue(m, "model", -1);
+  long appVer   = sensorValue(m, "appVerBoard", -1);
+  long buildVer = sensorValue(m, "firmwareBuild", -1);
+  long warnCode = sensorValue(m, "statusWarning", 0);
 
-void startNTP() {
-  sntp_setoperatingmode(SNTP_OPMODE_POLL);
-  sntp_setservername(0, NTP_SERVER);
-  sntp_init();
-  ntpDone = true;
-  addLog("NTP init");
-}
+  // Air flap values are per mille: the stove screen labels them "Luftklappen [‰]" and shows the raw value (50 for
+  // raw 50 = 5.0 %, photo of an INDUO 2.27, issue #4), so they are divided by 10 to publish a percentage. A missing
+  // record, e.g. on a stove whose names are not registered yet, is published as null.
+  char airFlapsS[16] = "null", airFlapsTgtS[16] = "null";
+  auto itAF = m.sensors.find("airFlaps");
+  if (itAF != m.sensors.end()) snprintf(airFlapsS, sizeof airFlapsS, "%.1f", itAF->second / 10.0f);
+  auto itAT = m.sensors.find("airFlapsTarget");
+  if (itAT != m.sensors.end()) snprintf(airFlapsTgtS, sizeof airFlapsTgtS, "%.1f", itAT->second / 10.0f);
+  Hcsr04Config hcsrCfg;
+  Hcsr04Reading hcsrReading;
+  portENTER_CRITICAL(&g_hcsr04Mux);
+  hcsrCfg = g_hcsr04Cfg;
+  hcsrReading = g_hcsr04Reading;
+  portEXIT_CRITICAL(&g_hcsr04Mux);
+  char hcsrFields[112] = "";
+  if (hcsrCfg.enabled) {
+    char hcsrPercent[5] = "null";
+    if (hcsrReading.valid) snprintf(hcsrPercent, sizeof hcsrPercent, "%d", hcsrReading.fillPercent);
+    snprintf(hcsrFields, sizeof hcsrFields,
+             ",\"hopper_enabled\":true,\"hopper_valid\":%s,\"hopper_fill_percent\":%s,\"hopper_low_level\":%s",
+             hcsrReading.valid ? "true" : "false",
+             hcsrPercent,
+             hcsrReading.alert ? "true" : "false");
+  }
+  // Without a RIKA room sensor the stove reports the constant 1024 (0x400) as room temperature (read in the 2.27
+  // disassembly: record 0 is set to 0x400 when no sensor is present); publish null instead of 102.4 °C.
+  bool roomSensor = (rTemp != 1024);
 
-String buildRTCTimestamp() {
-  time_t now = time(nullptr);
-  if (!ntpDone || now < 1000000) return "START_20260527_120000;\r\n";
-  struct tm* t = localtime(&now);
-  char buf[32];
-  snprintf(buf, sizeof(buf), "START_20%02d%02d%02d_%02d%02d%02d;\r\n",
-           t->tm_year - 100, t->tm_mon + 1, t->tm_mday,
-           t->tm_hour, t->tm_min, t->tm_sec);
+  char modelS[12] = "null", modelNameS[40] = "null", brandS[16] = "null", mbVerS[16] = "null", buildS[16] = "null";
+  if (modelId >= 0) {
+    snprintf(modelS, sizeof modelS, "%ld", modelId);
+    long make = sensorValue(m, "fabNumber", 1);
+    snprintf(modelNameS, sizeof modelNameS, "\"%s\"", getStoveModelName(modelId, make));
+    snprintf(brandS, sizeof brandS, "\"%s\"", getStoveBrand(make));
+  }
+  if (appVer >= 0) snprintf(mbVerS, sizeof mbVerS, "\"%ld.%02ld\"", appVer / 100, appVer % 100);
+  if (buildVer >= 0) snprintf(buildS, sizeof buildS, "\"%ld\"", buildVer);
+
+  long curOn     = controlValue(m, "onOff", 0);
+  long curMode   = controlValue(m, "mode", 2);
+  long curStage  = controlValue(m, "targetStage", 70);
+  long curRoom   = controlValue(m, "roomTarget", 200);
+  long fan1On    = controlValue(m, "convectionFan1Active", 0);
+  long fan1Level = controlValue(m, "convectionFan1Level", 0);
+  long fan1Area  = controlValue(m, "convectionFan1Area", 0);
+  long fan2On    = controlValue(m, "convectionFan2Active", 0);
+  long fan2Level = controlValue(m, "convectionFan2Level", 0);
+  long fan2Area  = controlValue(m, "convectionFan2Area", 0);
+
+  const char* stName; const char* stLabel; bool isBurning;
+  mainStateNames(mainSt, sState, fTemp, stName, stLabel, isBurning);
+
+  const char* modeName = "comfort";
+  switch (curMode) {
+    case 0: modeName = "manual"; break;
+    case 1: modeName = "auto"; break;
+    case 2: modeName = "comfort"; break;
+  }
+
+  long htActive    = controlValue(m, "heatingTimesActive", 0);
+  long sbTemp      = controlValue(m, "setBackTemp", 160);
+  long frostActive = controlValue(m, "frostProtectionActive", 0);
+  long frostTemp   = controlValue(m, "frostProtectionTemp", 50);  if (frostTemp <= 0) frostTemp = 50;
+  long bakeTarget  = controlValue(m, "bakeTarget", 180);          if (bakeTarget <= 0) bakeTarget = 180;
+  long tempOffset  = controlValue(m, "roomTempOffset", 0);
+  float tempOffsetF = tempOffset / 10.0f;
+  // Eco mode (control ecoMode, DOMO record 6) and whether the stove allows it (sensor ecoModePossible).
+  long ecoMode     = controlValue(m, "ecoMode", 0);
+  long ecoPossible = sensorValue(m, "ecoModePossible", 0);
+  // Thermostat power level (control roomSensorPower, 1 to 4): null until the stove has sent it.
+  long thermostatPower = controlValue(m, "roomSensorPower", -1);
+  char thermostatPowerS[8] = "null";
+  if (thermostatPower >= 1 && thermostatPower <= 4) snprintf(thermostatPowerS, sizeof thermostatPowerS, "%ld", thermostatPower);
+
+  float rTempF = rTemp / 10.0f;
+  float rTargetF = curRoom / 10.0f;
+  float sbTempF = sbTemp / 10.0f;
+  float frostTempF = frostTemp / 10.0f;
+  float fTempF = (float)fTemp;
+  float bTempF = (float)bTemp;
+
+  // External request input of the stove (inputExternalRequest): the contact a room thermostat or an interlock is wired
+  // to (issue #163). Shown as the stove reports it; on firmware 2.25 it is code 017. Null until the stove has sent it.
+  const char* extReqS = sensorKnown(m, "externalRequest") ? (sensorValue(m, "externalRequest", 0) ? "true" : "false") : "null";
+
+  char roomTempS[16] = "null";
+  if (roomSensor) snprintf(roomTempS, sizeof roomTempS, "%.1f", rTempF);
+
+  char buf[1720];
+  snprintf(buf, sizeof(buf),
+    "\"stove\":{"
+      "\"state\":\"%s\","
+      "\"state_code\":%ld,"
+      "\"state_label\":\"%s\","
+      "\"sub_state\":%ld,"
+      "\"is_burning\":%s,"
+      "\"has_error\":%s,"
+      "\"error_code\":%ld,"
+      "\"error_sub\":%ld,"
+      "\"warning_code\":%ld,"
+      "\"model\":%s,"
+      "\"model_name\":%s,"
+      "\"brand\":%s,"
+      "\"mainboard_version\":%s,"
+      "\"firmware_build\":%s"
+    "},"
+    "\"sensors\":{"
+      "\"room_temperature\":%s,"
+      "\"room_sensor_connected\":%s,"
+      "\"combustion_temperature\":%.1f,"
+      "\"board_temperature\":%.1f,"
+      "\"pellets_total_kg\":%s,"
+      "\"pellet_hours\":%s,"
+      "\"log_runtime\":%s,"
+      "\"log_runtime_hours\":%s,"
+      "\"service_countdown_kg\":%s,"
+      "\"fan_speed_rpm\":%ld,"
+      "\"auger_speed_rpm\":%ld,"
+      "\"power_actual_percent\":%ld,"
+      "\"air_flaps_percent\":%s,"
+      "\"air_flaps_target_percent\":%s,"
+      "\"external_request\":%s,"
+      "\"ignition_count\":%s,"
+      "\"on_off_cycles\":%s%s"
+    "},"
+    "\"controls\":{"
+      "\"on\":%s,"
+      "\"mode\":\"%s\","
+      "\"mode_code\":%ld,"
+      "\"target_temperature\":%.1f,"
+      "\"power_percent\":%ld,"
+      "\"heating_times_active\":%s,"
+      "\"setback_temperature\":%.1f,"
+      "\"convection_fan1_active\":%s,"
+      "\"convection_fan1_level\":%ld,"
+      "\"convection_fan1_area\":%ld,"
+      "\"convection_fan2_active\":%s,"
+      "\"convection_fan2_level\":%ld,"
+      "\"convection_fan2_area\":%ld,"
+      "\"frost_protection_active\":%s,"
+      "\"frost_protection_temperature\":%.1f,"
+      "\"bake_target_temperature\":%ld,"
+      "\"room_temperature_offset\":%.1f,"
+      "\"thermostat_power_level\":%s,"
+      "\"eco_mode\":%s,"
+      "\"eco_mode_possible\":%s"
+    "}",
+    stName, mainSt, stLabel, sState,
+    isBurning ? "true" : "false",
+    errMask != 0 ? "true" : "false",
+    errMask, errSub, warnCode,
+    modelS, modelNameS, brandS, mbVerS, buildS,
+    roomTempS, roomSensor ? "true" : "false", fTempF, bTempF, pTotalS, pHoursS, logMinS, logHoursS, sCountS, idFan, auger, powerNow,
+    airFlapsS, airFlapsTgtS, extReqS, ignCountS, onOffCyclesS, hcsrFields,
+    (curOn == 1) ? "true" : "false",
+    modeName, curMode, rTargetF, curStage,
+    (htActive == 1) ? "true" : "false", sbTempF,
+    (fan1On == 1) ? "true" : "false", fan1Level, fan1Area,
+    (fan2On == 1) ? "true" : "false", fan2Level, fan2Area,
+    (frostActive == 1) ? "true" : "false", frostTempF,
+    bakeTarget,
+    tempOffsetF,
+    thermostatPowerS,
+    ecoMode ? "true" : "false", ecoPossible ? "true" : "false"
+  );
+
   return String(buf);
 }
 
-void parseSensors(const String& raw) {
-  sensorCount = 0;
-  int pos = raw.indexOf(';');
-  if (pos < 0) return;
-  pos++;
-  int fi = 0;
-  while (pos < (int)raw.length() && sensorCount < MAX_SENSORS) {
-    while (pos < (int)raw.length() &&
-           (raw[pos]==' ' || raw[pos]=='\n' || raw[pos]=='\r')) pos++;
-    int eq = raw.indexOf('=', pos);
-    if (eq < 0) break;
-    int sc = raw.indexOf(';', eq);
-    if (sc < 0) sc = raw.length();
-    String key = raw.substring(pos, eq); key.trim();
-    String val = raw.substring(eq + 1, sc); val.trim();
-    if (key.length() == 0) key = "f" + String(fi);
-    if (val.length() > 0) {
-      sensors[sensorCount].key = key;
-      sensors[sensorCount].val = val;
-      sensorCount++;
-    }
-    fi++;
-    pos = sc + 1;
+// The 14 heating time slots, shared by /api/schedule and by MQTT.
+static String jsonScheduleSlots() {
+  const auto& m = g_link->model();
+  String j;
+  for (int i = 0; i < 14; i++) {
+    std::string key = firenet::ctrlName(7 + i);
+    long val = 0;
+    auto it = m.controls.find(key); if (it != m.controls.end()) val = it->second;
+    else if (m.controls_pos.size() > (size_t)(7 + i)) val = m.controls_pos[7 + i];
+    if (i > 0) j += ",";
+    j += "\"" + String(key.c_str()) + "\":" + String(val);
   }
+  return j;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Web handlers
-// ─────────────────────────────────────────────────────────────────────────────
-void corsHeaders() {
-  server.sendHeader("Access-Control-Allow-Origin",  "*");
-  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+static String jsonScheduleSection() {
+  return "\"schedule\":{" + jsonScheduleSlots() + "}";
 }
 
-void handleLog() { corsHeaders(); server.send(200, "text/plain", webLog); }
+static String jsonState() {
+  const auto& m = g_link->model();
+  const char* stName; const char* stLabel; bool isBurning;
+  mainStateNames(sensorValue(m, "mainState", 1), sensorValue(m, "subState", 0), sensorValue(m, "flame", 0), stName, stLabel, isBurning);
 
-void handleApiStatus() {
-  corsHeaders();
-  String json = "{";
-  json += "\"wifi\":" + String(WiFi.status()==WL_CONNECTED?"true":"false") + ",";
-  json += "\"ip\":\"" + (WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("")) + "\",";
-  json += "\"ssid\":\"" + wifiSsid + "\",";
-  json += "\"provisioning\":" + String(provisioningMode?"true":"false") + ",";
-  json += "\"mainLoop\":" + String(mainLoopActive?"true":"false") + ",";
-  json += "\"controls\":\"" + desiredControls + "\"";
-  json += "}";
-  server.send(200, "application/json", json);
-}
-
-void handleApiSensors() {
-  corsHeaders();
-  String json = "{";
-  for (int i = 0; i < sensorCount; i++) {
-    if (i) json += ",";
-    json += "\"" + sensors[i].key + "\":\"" + sensors[i].val + "\"";
-  }
-  if (stoveOnOff >= 0) {
-    if (sensorCount) json += ",";
-    json += "\"stoveOnOff\":" + String(stoveOnOff);
-    json += ",\"stoveOpMode\":" + String(stoveOpMode);
-    json += ",\"stovePower\":" + String(stovePower);
-    json += ",\"stoveTempTarget\":" + String(stoveTempTarget);
-  }
-  bool needComma = sensorCount || stoveOnOff >= 0;
-  if (needComma) json += ",";
-  json += "\"uptime\":" + String(millis() / 1000);
-  json += ",\"firmware\":\"" FIRMWARE_VERSION "\"";
-  float intTemp = temperatureRead();
-  json += ",\"internalTemp\":" + String(intTemp, 1);
-  if (WiFi.status() == WL_CONNECTED) {
-    json += ",\"mac\":\"" + WiFi.macAddress() + "\"";
-    json += ",\"rssi\":" + String(WiFi.RSSI());
-    json += ",\"ssid\":\"" + wifiSsid + "\"";
-    json += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
-  }
-  json += "}";
-  server.send(200, "application/json", json);
-}
-
-void handleApiControls() {
-  corsHeaders();
-  if (server.method() == HTTP_OPTIONS) { server.send(204); return; }
-  if (server.method() == HTTP_POST || server.hasArg("cmd")) {
-    String cmd = server.hasArg("cmd") ? server.arg("cmd") : server.arg("plain");
-    if (cmd.length() > 0 && cmd.indexOf('=') >= 0) {
-      desiredControls = cmd;
-      if (mainLoopActive) { needsRearm = true; pendingControlsWrite = true; }
-      addLog("CTRL update: " + desiredControls);
-      server.send(200, "application/json", "{\"ok\":true}");
-    } else {
-      server.send(400, "application/json", "{\"error\":\"bad cmd\"}");
-    }
-  } else {
-    int dc_onOff, dc_opMode, dc_power, dc_target;
-    parseDesiredControls(dc_onOff, dc_opMode, dc_power, dc_target);
-    String json = "{\"onOff\":" + String(dc_onOff) +
-                  ",\"operatingMode\":" + String(dc_opMode) +
-                  ",\"heatingPower\":" + String(dc_power) +
-                  ",\"tempRoomTarget\":" + String(dc_target) + "}";
-    server.send(200, "application/json", json);
-  }
-}
-
-void handleOtaPage() {
-  server.send(200, "text/html", R"OTA(<!DOCTYPE html><html><head>
-<meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>OTA — Open Firenet</title>
-<style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f0f2f5;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-.card{background:#fff;border-radius:14px;padding:28px;max-width:380px;width:100%;box-shadow:0 4px 24px rgba(0,0,0,.1)}
-h1{font-size:1.2em;font-weight:800;color:#b5351e;margin-bottom:4px}
-.sub{font-size:12px;color:#aaa;margin-bottom:20px}
-input[type=file]{width:100%;padding:10px;border:2px dashed #ddd;border-radius:9px;font-size:13px;margin-bottom:16px;cursor:pointer;background:#fafafa}
-.btn{width:100%;padding:12px;background:#b5351e;color:#fff;border:none;border-radius:9px;font-size:14px;font-weight:700;cursor:pointer}
-.btn:hover:not(:disabled){background:#e74c3c}
-.btn:disabled{background:#ccc;cursor:not-allowed}
-#st{margin-top:14px;font-size:13px;text-align:center;min-height:20px}
-.back{font-size:12px;color:#0078d7;text-decoration:none;display:block;margin-top:16px;text-align:center}
-.back:hover{text-decoration:underline}
-</style></head><body>
-<div class='card'>
-<h1>OTA Update</h1>
-<div class='sub'>Open Firenet — flash via WiFi</div>
-<form method='POST' action='/update' enctype='multipart/form-data'>
-<input type='file' name='firmware' accept='.bin' onchange='document.getElementById("btn").disabled=!this.value'>
-<button type='submit' class='btn' id='btn' disabled onclick='document.getElementById("st").textContent="Uploading..."'>Flash</button>
-</form>
-<div id='st'></div>
-<a class='back' href='/'>&#8592; Back</a>
-</div>
-</body></html>)OTA");
-}
-
-void handleOtaUpload() {
-  HTTPUpload& upload = server.upload();
-  if (upload.status == UPLOAD_FILE_START) {
-    addLog("OTA: start " + upload.filename);
-    if (!Update.begin(UPDATE_SIZE_UNKNOWN))
-      addLog("OTA begin error: " + String(Update.errorString()));
-  } else if (upload.status == UPLOAD_FILE_WRITE) {
-    if (Update.write(upload.buf, upload.currentSize) != upload.currentSize)
-      addLog("OTA write error: " + String(Update.errorString()));
-  } else if (upload.status == UPLOAD_FILE_END) {
-    if (Update.end(true))
-      addLog("OTA done: " + String(upload.totalSize) + "B — rebooting");
-    else
-      addLog("OTA end error: " + String(Update.errorString()));
-  }
-}
-
-void handleRestart() {
-  corsHeaders();
-  server.send(200, "application/json", "{\"ok\":true,\"message\":\"Rebooting\"}");
-  delay(200);
-  ESP.restart();
-}
-
-void handleResetWifi() {
-  addLog("=== RESET WiFi → provisioning mode ===");
-  prefs.remove("ssid"); prefs.remove("pass");
-  prefs.remove("id");   prefs.remove("token");
-  server.send(200, "application/json", "{\"ok\":true,\"message\":\"WiFi credentials erased — rebooting\"}");
-  delay(500);
-  ESP.restart();
-}
-
-void handleRoot() {
-  String wifiStatus = WiFi.status() == WL_CONNECTED
-    ? ("Connected — " + WiFi.localIP().toString() + " (" + wifiSsid + ")")
-    : (provisioningMode ? "En attente de configuration via l'écran du poêle"
-                        : "Déconnecté (reconnexion...)");
-
-  String html = R"(<!DOCTYPE html><html><head>
-<meta charset='UTF-8'>
-<meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>Open Firenet</title>
-<style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f0f2f5;min-height:100vh;color:#222}
-.wrap{max-width:520px;margin:0 auto;padding:20px 16px}
-header{background:linear-gradient(135deg,#b5351e 0%,#e74c3c 100%);border-radius:14px;padding:18px 22px;margin-bottom:16px;box-shadow:0 4px 18px rgba(183,53,30,.32);display:flex;align-items:center;justify-content:space-between}
-.hinfo h1{color:#fff;font-size:1.5em;font-weight:800}
-.hinfo .sub{color:rgba(255,255,255,.72);font-size:12px;margin-top:2px}
-.lang-row{display:flex;gap:4px}
-.lbtn{padding:4px 10px;border:1.5px solid rgba(255,255,255,.45);background:transparent;color:rgba(255,255,255,.75);border-radius:6px;cursor:pointer;font-size:12px;font-weight:700;transition:all .15s}
-.lbtn.active{background:rgba(255,255,255,.22);color:#fff;border-color:rgba(255,255,255,.9)}
-.card{background:#fff;border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:0 2px 10px rgba(0,0,0,.07)}
-.ctitle{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#bbb;margin-bottom:12px}
-.ctrow{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
-.ctrow .ctitle{margin-bottom:0}
-.ok{background:#d4edda;color:#155724}.warn{background:#fff3cd;color:#856404}.err{background:#f8d7da;color:#721c24}
-.badge{display:inline-block;padding:3px 11px;border-radius:20px;font-size:12px;font-weight:600}
-.stbadge{display:inline-block;padding:3px 12px;border-radius:20px;font-size:12px;font-weight:700}
-.son{background:#d4edda;color:#155724}.soff{background:#f0f0f0;color:#999}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#bbb;font-weight:600;padding:6px 10px;border-bottom:2px solid #f3f3f3;text-align:left}
-td{padding:8px 10px;border-bottom:1px solid #f5f5f5;color:#444}
-tr:last-child td{border-bottom:none}
-.pgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
-.pbtn{padding:13px 8px;border:none;border-radius:10px;cursor:pointer;font-size:14px;font-weight:700;transition:filter .15s,opacity .15s}
-.pbtn:hover:not(:disabled){filter:brightness(.9)}
-.pbtn:disabled{cursor:not-allowed}
-.gbtn{background:#27ae60;color:#fff}
-.rbtn{background:#e74c3c;color:#fff}
-.arow{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid #f5f5f5}
-.albl{font-size:13px;color:#777;font-weight:500}
-.actrl{display:flex;align-items:center;gap:12px}
-.abtn{width:38px;height:38px;border:2px solid #e4e4e4;background:#fafafa;border-radius:9px;cursor:pointer;font-size:22px;font-weight:300;color:#555;display:flex;align-items:center;justify-content:center;transition:border-color .15s,background .15s}
-.abtn:hover{border-color:#0078d7;background:#e7f1fd;color:#0078d7}
-.aval{font-size:2em;font-weight:800;min-width:58px;text-align:center;color:#111}
-.aunit{font-size:12px;color:#bbb;min-width:22px}
-.mrow{display:flex;gap:8px;padding-top:14px}
-.mbtn{flex:1;padding:10px 4px;border:2px solid #e4e4e4;background:#fafafa;border-radius:9px;cursor:pointer;font-size:13px;font-weight:600;color:#888;transition:all .15s}
-.mbtn:hover{border-color:#0078d7;color:#0078d7;background:#fff}
-.mbtn.active{background:#0078d7;border-color:#0078d7;color:#fff}
-#fb{font-size:12px;min-height:18px;margin-top:10px;text-align:center;font-weight:600}
-.craw input[type=text]{width:100%;padding:9px 12px;border:2px solid #e4e4e4;border-radius:9px;font-size:12px;font-family:monospace;color:#444;transition:border-color .15s;outline:none}
-.craw input:focus{border-color:#0078d7}
-.sbtn{width:100%;padding:10px;margin-top:8px;background:#0078d7;color:#fff;border:none;border-radius:9px;cursor:pointer;font-size:14px;font-weight:600;transition:background .15s}
-.sbtn:hover{background:#0062b1}
-.consignes{font-size:10.5px;color:#ccc;margin-top:12px;font-family:monospace;word-break:break-all;line-height:1.4}
-.rlnk{font-size:11px;color:#e74c3c;text-decoration:none}
-.rlnk:hover{text-decoration:underline}
-.ltog{display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none;-webkit-user-select:none}
-.ltog .arr{width:24px;height:24px;border-radius:50%;background:#f3f3f3;display:flex;align-items:center;justify-content:center;font-size:10px;color:#aaa;transition:transform .22s,background .15s}
-.ltog:hover .arr{background:#e0eaf7;color:#0078d7}
-.ltog.open .arr{transform:rotate(180deg)}
-#logbody{display:none;margin-top:12px}
-#logbody.open{display:block}
-pre{background:#14141f;color:#8ab4f8;padding:12px;height:260px;overflow-y:scroll;font-size:10.5px;border-radius:9px;line-height:1.55;margin:0}
-.lact{display:flex;justify-content:flex-end;margin-top:8px}
-.bsm{font-size:11px;padding:4px 12px;background:#6c757d;color:#fff;border:none;border-radius:5px;cursor:pointer}
-</style></head><body>
-<div class='wrap'>
-<header>
-  <div class='hinfo'>
-    <h1>Open Firenet</h1>
-    <div class='sub' data-i18n='subtitle'></div>
-  </div>
-  <div class='lang-row'>
-    <button class='lbtn' id='lang-fr' onclick='setLang("fr")'>FR</button>
-    <button class='lbtn' id='lang-en' onclick='setLang("en")'>EN</button>
-  </div>
-</header>
-<div class='card'>
-  <div class='ctitle' data-i18n='network'></div>
-  <div id='wsts'>)" + wifiStatus + R"(</div>
-  <div id='provwarn'></div>
-</div>
-<div class='card'>
-  <div class='ctitle' data-i18n='sensors'></div>
-  <div id='sensors'><em style='color:#ccc;font-size:13px' data-i18n='waiting'></em></div>
-</div>
-<div class='card'>
-  <div class='ctrow'>
-    <div class='ctitle' data-i18n='control'></div>
-    <span class='stbadge soff' id='stbadge'></span>
-  </div>
-  <div class='pgrid'>
-    <button class='pbtn gbtn' id='btn-start' onclick='setPower(1)' data-i18n='start'></button>
-    <button class='pbtn rbtn' id='btn-stop'  onclick='setPower(0)' data-i18n='stop'></button>
-  </div>
-  <div class='arow' id='adj-temp' style='display:none'>
-    <span class='albl' data-i18n='temp'></span>
-    <div class='actrl'>
-      <button class='abtn' onclick='adjTemp(-1)'>&#8722;</button>
-      <span class='aval' id='temp'>&#8211;</span>
-      <span class='aunit'>°C</span>
-      <button class='abtn' onclick='adjTemp(1)'>+</button>
-    </div>
-  </div>
-  <div class='arow' id='adj-power'>
-    <span class='albl' data-i18n='power'></span>
-    <div class='actrl'>
-      <button class='abtn' onclick='adjPow(-5)'>&#8722;</button>
-      <span class='aval' id='pow'>&#8211;</span>
-      <span class='aunit'>%</span>
-      <button class='abtn' onclick='adjPow(5)'>+</button>
-    </div>
-  </div>
-  <div class='mrow'>
-    <button class='mbtn' id='m0' onclick='setMode(0)'></button>
-    <button class='mbtn' id='m1' onclick='setMode(1)'></button>
-    <button class='mbtn' id='m2' onclick='setMode(2)'></button>
-  </div>
-  <div id='fb'></div>
-  <div class='consignes'><span data-i18n='setpoints'></span>&nbsp;: <span id='ctrl'>)" + desiredControls + R"(</span></div>
-</div>
-<div class='card craw'>
-  <div class='ctrow'>
-    <div class='ctitle' data-i18n='cmd'></div>
-    <div style='display:flex;gap:12px'>
-      <a class='rlnk' href='/update' data-i18n='ota'></a>
-      <a class='rlnk' id='resetlnk' href='/reset-wifi' data-i18n='resetwifi'></a>
-      <a class='rlnk' id='restartlnk' href='#' data-i18n='restart'></a>
-    </div>
-  </div>
-  <form onsubmit='sendCmd(event)'>
-    <input type='text' id='cmdinput' placeholder='onOff=1; operatingMode=0; heatingPower=50; tempRoomTarget=220;'>
-    <button type='submit' class='sbtn' data-i18n='send'></button>
-  </form>
-</div>
-<div class='card'>
-  <div class='ltog' id='ltog' onclick='toggleLog()'>
-    <div class='ctitle' style='margin-bottom:0' data-i18n='log'></div>
-    <span class='arr'>&#9660;</span>
-  </div>
-  <div id='logbody'>
-    <pre id='log'></pre>
-    <div class='lact'><button class='bsm' onclick='copyLog()' data-i18n='copy'></button></div>
-  </div>
-</div>
-</div>
-<script>
-var ctrlState={onOff:0,operatingMode:0,heatingPower:50,tempRoomTarget:220};
-var logOpen=false,ignoreCtrlUntil=0;
-var isProv=)" + (provisioningMode ? "true" : "false") + R"(;
-var LANG=localStorage.getItem('rika_lang')||'fr';
-var I18N={
-  fr:{subtitle:'Contrôle local du poêle',network:'Réseau WiFi',sensors:'Capteurs',control:'Contrôle',start:'Allumer',stop:'Éteindre',temp:'Température',power:'Puissance',mode:'Mode',manual:'Manuel',auto:'Auto',comfort:'Confort',cmd:'Commande directe',send:'Envoyer',resetwifi:'Réinit. WiFi',resetconfirm:'Effacer les credentials WiFi et redémarrer ?',restart:'Redémarrer',restartconfirm:'Redémarrer l\'ESP32 ?',log:'Log',copy:'Copier',setpoints:'Consignes',waiting:'En attente...',stOn:'Allumé',stOff:'Éteint',modeset:'Mode → ',tempset:'Temp → ',powset:'Puissance → ',sent:'✓ Envoyé',sensor_room:'Temp. ambiante',ota:'OTA',provwarn:'Allez dans <strong>Réglages → WiFi</strong> sur l&#39;écran du poêle pour configurer le WiFi.'},
-  en:{subtitle:'Local stove control',network:'WiFi Network',sensors:'Sensors',control:'Control',start:'Start',stop:'Stop',temp:'Temperature',power:'Power',mode:'Mode',manual:'Manual',auto:'Auto',comfort:'Comfort',cmd:'Direct command',send:'Send',resetwifi:'Reset WiFi',resetconfirm:'Clear WiFi credentials and reboot?',restart:'Restart',restartconfirm:'Restart the ESP32?',log:'Log',copy:'Copy',setpoints:'Setpoints',waiting:'Waiting...',stOn:'On',stOff:'Off',modeset:'Mode → ',tempset:'Temp → ',powset:'Power → ',sent:'✓ Sent',sensor_room:'Room temp.',ota:'OTA',provwarn:'Go to <strong>Settings → WiFi</strong> on the stove screen to configure WiFi.'}
-};
-function t(k){return(I18N[LANG]||I18N.fr)[k]||k;}
-function setLang(l){LANG=l;localStorage.setItem('rika_lang',l);applyLang();}
-function applyLang(){
-  document.querySelectorAll('[data-i18n]').forEach(function(el){el.textContent=t(el.getAttribute('data-i18n'));});
-  var pw=document.getElementById('provwarn');
-  if(pw)pw.innerHTML=isProv?'<p style="font-size:13px;color:#856404;margin-top:8px">'+t('provwarn')+'</p>':'';
-  var rl=document.getElementById('resetlnk');
-  if(rl)rl.onclick=function(){return confirm(t('resetconfirm'));};
-  var rsl=document.getElementById('restartlnk');
-  if(rsl)rsl.onclick=function(){if(confirm(t('restartconfirm')))fetch('/restart');return false;};
-  document.getElementById('lang-fr').className='lbtn'+(LANG==='fr'?' active':'');
-  document.getElementById('lang-en').className='lbtn'+(LANG==='en'?' active':'');
-  updateModeButtons();updateStateDisplay();
-}
-
-function fb(msg,ok){var el=document.getElementById('fb');el.style.color=ok===false?'#e74c3c':'#27ae60';el.textContent=msg;setTimeout(function(){el.textContent='';},3000);}
-function setPower(v){
-  var nc='onOff='+v+'; operatingMode='+(ctrlState.operatingMode||0)+'; heatingPower='+(ctrlState.heatingPower||50)+'; tempRoomTarget='+(ctrlState.tempRoomTarget||220)+';';
-  fetch('/api/controls',{method:'POST',body:nc}).then(function(){ctrlState.onOff=v;ignoreCtrlUntil=Date.now()+2000;fb(t(v?'stOn':'stOff'));updateDisplay();});
-}
-function adjTemp(d){
-  fetch('/api/controls').then(function(r){return r.json();}).then(function(s){
-    ctrlState=s;
-    var tv=Math.max(140,Math.min(280,(ctrlState.tempRoomTarget||220)+d*10));
-    var nc='onOff='+ctrlState.onOff+'; operatingMode='+(ctrlState.operatingMode||0)+'; heatingPower='+(ctrlState.heatingPower||50)+'; tempRoomTarget='+tv+';';
-    fetch('/api/controls',{method:'POST',body:nc}).then(function(){ctrlState.tempRoomTarget=tv;ignoreCtrlUntil=Date.now()+2000;fb(t('tempset')+(tv/10).toFixed(1)+'°C');document.getElementById('temp').textContent=(tv/10).toFixed(1);});
-  });
-}
-function adjPow(d){
-  fetch('/api/controls').then(function(r){return r.json();}).then(function(s){
-    ctrlState=s;
-    var p=Math.max(50,Math.min(100,(ctrlState.heatingPower||50)+d));
-    var nc='onOff='+ctrlState.onOff+'; operatingMode='+(ctrlState.operatingMode||0)+'; heatingPower='+p+'; tempRoomTarget='+(ctrlState.tempRoomTarget||220)+';';
-    fetch('/api/controls',{method:'POST',body:nc}).then(function(){ctrlState.heatingPower=p;ignoreCtrlUntil=Date.now()+2000;fb(t('powset')+p+'%');document.getElementById('pow').textContent=p;});
-  });
-}
-function updateDisplay(){
-  var tv=ctrlState.tempRoomTarget||220;
-  document.getElementById('temp').textContent=(tv/10).toFixed(1);
-  document.getElementById('pow').textContent=ctrlState.heatingPower||'–';
-  updateModeButtons();updateStateDisplay();updateAdjVisibility();
-}
-function updateStateDisplay(){
-  var on=ctrlState.onOff===1;
-  var b=document.getElementById('stbadge');
-  b.textContent=t(on?'stOn':'stOff');b.className='stbadge '+(on?'son':'soff');
-  var bs=document.getElementById('btn-start'),be=document.getElementById('btn-stop');
-  bs.disabled=on;bs.style.opacity=on?'0.38':'1';
-  be.disabled=!on;be.style.opacity=!on?'0.38':'1';
-}
-function updateAdjVisibility(){
-  var c=ctrlState.operatingMode===2;
-  document.getElementById('adj-temp').style.display=c?'':'none';
-  document.getElementById('adj-power').style.display=c?'none':'';
-}
-function updateModeButtons(){
-  var keys=['manual','auto','comfort'];
-  [0,1,2].forEach(function(i){
-    var b=document.getElementById('m'+i);
-    if(b){b.className='mbtn'+(ctrlState.operatingMode===i?' active':'');b.textContent=t(keys[i]);}
-  });
-}
-function setMode(m){
-  fetch('/api/controls').then(function(r){return r.json();}).then(function(s){
-    ctrlState=s;
-    var nc='onOff='+ctrlState.onOff+'; operatingMode='+m+'; heatingPower='+(ctrlState.heatingPower||50)+'; tempRoomTarget='+(ctrlState.tempRoomTarget||220)+';';
-    fetch('/api/controls',{method:'POST',body:nc}).then(function(){
-      ctrlState.operatingMode=m;ignoreCtrlUntil=Date.now()+2000;
-      fb(t('modeset')+t(['manual','auto','comfort'][m]||''));
-      updateModeButtons();updateAdjVisibility();
-    });
-  });
-}
-function toggleLog(){
-  logOpen=!logOpen;
-  document.getElementById('logbody').className=logOpen?'open':'';
-  document.getElementById('ltog').className='ltog'+(logOpen?' open':'');
-  if(logOpen)fetchLog();
-}
-function fetchLog(){
-  fetch('/log').then(function(r){return r.text();}).then(function(txt){
-    var el=document.getElementById('log');
-    var atBot=el.scrollHeight-el.scrollTop<=el.clientHeight+30;
-    el.textContent=txt;if(atBot)el.scrollTop=el.scrollHeight;
-  });
-}
-function sendCmd(e){
-  e.preventDefault();
-  var c=document.getElementById('cmdinput').value.trim();
-  if(!c)return;
-  fetch('/api/controls',{method:'POST',body:c}).then(function(){
-    fb(t('sent'));ignoreCtrlUntil=Date.now()+2000;
-    fetch('/api/controls').then(function(r){return r.json();}).then(function(s){ctrlState=s;updateDisplay();});
-  });
-}
-function fetchAll(){
-  fetch('/api/sensors').then(function(r){return r.json();}).then(function(d){
-    var STOVE_SKIP={'rssi':1,'ip':1,'mac':1,'ssid':1,'firmware':1,'uptime':1,'internalTemp':1,'stoveOnOff':1,'stoveOpMode':1,'stovePower':1,'stoveTempTarget':1};
-    var rows='<table>';
-    var uptime=d.uptime!==undefined?d.uptime:0;
-    var uh=Math.floor(uptime/3600),um=Math.floor((uptime%3600)/60),us=uptime%60;
-    var uptimeStr=(uh?uh+'h ':'')+(um?um+'m ':'')+us+'s';
-    rows+='<tr><td style="color:#aaa;font-size:11px;padding-top:10px" colspan="2">ESP32</td></tr>';
-    if(d.internalTemp!==undefined) rows+='<tr><td>Temp. chip</td><td>'+Number(d.internalTemp).toFixed(1)+'°C</td></tr>';
-    if(d.rssi!==undefined)         rows+='<tr><td>WiFi RSSI</td><td>'+d.rssi+' dBm</td></tr>';
-    if(d.uptime!==undefined)       rows+='<tr><td>Uptime</td><td>'+uptimeStr+'</td></tr>';
-    if(d.firmware!==undefined)     rows+='<tr><td>Firmware</td><td>'+d.firmware+'</td></tr>';
-    var stoveRows=0;
-    if(d.f0!==undefined){var v0=parseInt(d.f0);rows+='<tr><td style="color:#aaa;font-size:11px;padding-top:10px" colspan="2">'+t('sensors')+'</td></tr>';rows+='<tr><td>'+t('sensor_room')+'</td><td>'+(v0>0?(v0/10).toFixed(1)+'°C':'–')+'</td></tr>';stoveRows++;}
-    for(var k in d){if(k==='f0'||STOVE_SKIP[k])continue;var v=parseInt(d[k]);var disp=(v>0&&v<5000&&String(d[k]).indexOf('.')<0)?((v/10).toFixed(1)+'°C'):(d[k]);rows+='<tr><td>'+k+'</td><td>'+disp+'</td></tr>';stoveRows++;}
-    rows+='</table>';
-    document.getElementById('sensors').innerHTML=rows;
-  }).catch(function(){});
-  fetch('/api/controls').then(function(r){return r.json();}).then(function(s){
-    if(Date.now()>ignoreCtrlUntil){
-      ctrlState=s;
-      var disp='onOff='+s.onOff+'; operatingMode='+s.operatingMode+'; heatingPower='+s.heatingPower+'; tempRoomTarget='+s.tempRoomTarget+';';
-      document.getElementById('ctrl').textContent=disp;
-      updateDisplay();
-    }
-  }).catch(function(){});
-  if(logOpen)fetchLog();
-}
-function copyLog(){var txt=document.getElementById('log').textContent;var el=document.createElement('textarea');el.value=txt;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);}
-setInterval(fetchAll,1500);fetchAll();applyLang();
-</script></body></html>)";
-  server.send(200, "text/html", html);
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Drain USB pendant N ms
-// ─────────────────────────────────────────────────────────────────────────────
-void extractCredsFromStoveEcho() {
-  String ssidHex, wpa2, id, token;
-  int fi = 0;
-  unsigned long deadline = millis() + 2500;
-  while (fi < 20 && millis() < deadline) {
-    if (!USBSerial.available()) {
-      yield(); ArduinoOTA.handle(); server.handleClient();
-      continue;
-    }
-    USBSerial.setTimeout(200);
-    String line = USBSerial.readStringUntil('\n');
-    while (line.length() > 0 &&
-           (line[line.length()-1]=='\r' || line[line.length()-1]==';' || line[line.length()-1]==' '))
-      line.remove(line.length()-1);
-
-    if (line.indexOf("POST_CDCDEVICE_STATUS") != -1 ||
-        line.indexOf("GET_CDCDEVICE_STATUS")  != -1 ||
-        line == "-------" || line == "OK" || line.indexOf('\x16') != -1) {
-      processStoveCommand(line);
-      break;
-    }
-    fi++;
-    if (fi <= 5) addLog("DBG fi=" + String(fi) + " [" + line + "]");
-    if      (fi == 3  && line.toInt() == 1) { scanRequested = true; addLog("scan_command=1 → scan requis"); }
-    else if (fi == 13) id      = line;
-    else if (fi == 14) token   = line;
-    else if (fi == 16) ssidHex = line;
-    else if (fi == 17) { wpa2 = line; break; }
-  }
-  addLog("CRED sync fi=" + String(fi) + " ssid=" + ssidHex + " wpa2len=" + String(wpa2.length()));
-  if (ssidHex.length() > 0 && wpa2.length() > 0)
-    saveAndConnect(ssidHex, wpa2,
-                   id.length()    > 0 ? id    : stoveId,
-                   token.length() > 0 ? token : stoveToken);
-}
-
-void drainFor(unsigned long ms) {
-  unsigned long deadline = millis() + ms;
-  while (millis() < deadline) {
-    if (USBSerial.available()) {
-      USBSerial.setTimeout(50);
-      String raw = USBSerial.readStringUntil('\n');
-      {
-        String dbg = raw;
-        dbg.replace("\r", "");
-        if (dbg.length() > 0)
-          addLog("RAW: [" + dbg + "]");
-      }
-      while (raw.length() > 0 &&
-             (raw[raw.length()-1]=='\r' || raw[raw.length()-1]==';' || raw[raw.length()-1]==' '))
-        raw.remove(raw.length()-1);
-      if (raw.length() > 0 || parsePh1Echo || pendingCredFrame)
-        processStoveCommand(raw);
-    }
-    yield();
-    ArduinoOTA.handle();
-    server.handleClient();
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Process lines received from the stove
-// ─────────────────────────────────────────────────────────────────────────────
-void processStoveCommand(const String& raw) {
-  if (raw.length() == 0) return;
-
-  if (raw.indexOf("GET_CDCDEVICE_STATUS") == 0 && raw.indexOf("=") >= 0) {
-    addLog("<<< [STOVE→CRED] " + raw.substring(0, 40));
-    pendingCredFrame = true;
-    credFieldIdx = 0;
-    credSsidHex = ""; credWpa2 = ""; credId = ""; credToken = "";
-    return;
-  }
-
-  if (pendingCredFrame) {
-    credFieldIdx++;
-    if      (credFieldIdx == 3  && raw.toInt() == 1) { scanRequested = true; addLog("<<< scan_command=1 (stove GET_CDCDEVICE_STATUS)"); }
-    else if (credFieldIdx == 13) credId      = raw;
-    else if (credFieldIdx == 14) credToken   = raw;
-    else if (credFieldIdx == 16) credSsidHex = raw;
-    else if (credFieldIdx == 17) credWpa2    = raw;
-    if (credFieldIdx >= 20) {
-      pendingCredFrame = false;
-      addLog("CRED frame complete: ssid=" + credSsidHex + " id=" + credId);
-      if (credSsidHex.length() > 0 && credWpa2.length() > 0)
-        saveAndConnect(credSsidHex, credWpa2, credId, credToken);
-      else
-        addLog("CRED: empty SSID or WPA2, ignored");
-    }
-    return;
-  }
-
-  if (parsePh1Echo) {
-    if (raw.indexOf("POST_CDCDEVICE_STATUS") != -1 ||
-        raw.indexOf("GET_CDCDEVICE_STATUS")  != -1 ||
-        raw == "-------" || raw == "OK" || raw.indexOf('\x16') != -1) {
-      parsePh1Echo = false;
-      addLog("PH1 echo ended early: " + ph1SsidHex);
-      if (provisioningMode && ph1SsidHex.length() > 0 && ph1Wpa2.length() > 0)
-        saveAndConnect(ph1SsidHex, ph1Wpa2, ph1Id, ph1Token);
-    } else {
-      ph1FieldIdx++;
-      if (ph1FieldIdx == 3 && raw.toInt() == 1) {
-        scanRequested = true; addLog("scan_command=1 in echo → scan requested");
-      }
-      if      (ph1FieldIdx == 13) ph1Id      = raw;
-      else if (ph1FieldIdx == 14) ph1Token   = raw;
-      else if (ph1FieldIdx == 16) ph1SsidHex = raw;
-      else if (ph1FieldIdx == 17) ph1Wpa2    = raw;
-      if (ph1FieldIdx >= 20) {
-        parsePh1Echo = false;
-        addLog("PH1 echo: ssid=" + ph1SsidHex + " wpa2len=" + String(ph1Wpa2.length()) + " id=" + ph1Id);
-        if (provisioningMode && ph1SsidHex.length() > 0 && ph1Wpa2.length() > 0) {
-          addLog("PROV: stove has stored credentials → connecting");
-          saveAndConnect(ph1SsidHex, ph1Wpa2, ph1Id, ph1Token);
-        }
-      }
-      return;
-    }
-  }
-
-  if (pendingPostSensors && raw.length() > 1 && raw[0] == '=') {
-    String val = raw.substring(1); val.trim();
-    if (val.length() > 0 && sensorCount < MAX_SENSORS) {
-      String key = "f" + String(pendingSensorIdx);
-      sensors[sensorCount].key = key;
-      sensors[sensorCount].val = val;
-      sensorCount++;
-      String interp = "";
-      int v = val.toInt();
-      if (v > 50 && v < 500) interp = " [" + String(v/10) + "." + String(v%10) + "°C]";
-      addLog("<<< SENSOR f" + String(pendingSensorIdx) + "=" + val + interp);
-      pendingSensorIdx++;
-    }
-    return;
-  }
-  // Correction ici : test explicite de longueur nulle
-  if (pendingPostSensors && (raw.length() == 0 || raw[0] != '0')) {
-    pendingPostSensors = false;
-  }
-
-  addLog("<<< " + raw);
-
-  if (raw.indexOf('\x16') != -1) {
-    mainLoopActive = phase2Done = rtcSynced = false;
-    phase1SentAt = phase2GetSentAt = phase2EchoAt = lastPollMs = lastCDCKeepaliveMs = 0;
-    phase1EchoCount = 0; parsePh1Echo = false; pendingCredFrame = false;
-    delay(50);
-    sendStove("GET_CDCDEVICE3_VERSION=0; BL=999; APP=201; REV=12201; DT=3;\n");
-    return;
-  }
-
-  if (raw.indexOf("GET_CDCDEVICE_VERSION_FINISHED") != -1) {
-    addLog("--- VERSION_FINISHED → Phase 1 (POST_blank + GET_blank) ---");
-    String p1  = "POST_CDCDEVICE_STATUS=0;\n";
-    p1 += buildFields(false);
-    p1 += "-------\n";
-    p1 += "GET_CDCDEVICE_STATUS=0;\n";
-    p1 += buildFields(false);
-    p1 += "0\n0\n0\n";
-    sendRaw(p1);
-    addLog(">>> Phase 1 POST+GET blank [+" + String(p1.length()) + "B]");
-    phase1SentAt = millis();
-    return;
-  }
-
-  if (raw.indexOf("POST_CDCDEVICE_STATUS") != -1) {
-    if (phase1SentAt > 0 && !phase2Done) {
-      phase1EchoCount++;
-      addLog("--- Phase 1 echo #" + String(phase1EchoCount) + " → parse fields");
-      parsePh1Echo = true; ph1FieldIdx = 0;
-      ph1SsidHex = ""; ph1Wpa2 = ""; ph1Id = ""; ph1Token = "";
-      if (phase1EchoCount >= 2) {
-        addLog("--- Phase 1 complete → Phase 2 in 200 ms ---");
-        phase1SentAt = millis() - 800;
-      }
-    } else if (phase2Done && !mainLoopActive) {
-      addLog("--- Phase 2 echo received → OK + MAIN LOOP in 600 ms ---");
-      phase2EchoAt = millis();
-    } else if (phase2Done && mainLoopActive) {
-      addLog("--- CDC echo → sync read creds/scan ---");
-      extractCredsFromStoveEcho();
-    }
-    return;
-  }
-
-  if (raw == "-------") {
-    sendRaw("OK\r\n"); addLog(">>> OK (ack ---)");
-    return;
-  }
-
-  if (raw == "OK") {
-    if (!mainLoopActive) {
-      mainLoopActive = true;
-      addLog("--- MAIN LOOP ACTIVE ---");
-    }
-    return;
-  }
-
-  if (raw.indexOf("GET_CONTROLS") != -1) {
-    sendGetControls();
-    return;
-  }
-
-  if (raw.indexOf("POST_CONTROLS") != -1) {
-    lastControlsRaw = raw;
-    addLog("--- CONTROLS: " + raw.substring(0, min((int)raw.length(), 120)));
-    pendingPostControls = true; postControlsPos = 0;
-    stoveOnOff = stoveOpMode = stovePower = stoveTempTarget = -1;
-    String tmp = raw;
-    int pos = tmp.indexOf("=0;"); if (pos < 0) pos = tmp.indexOf("=0; ");
-    if (pos >= 0) tmp = tmp.substring(pos + 3);
-    while (tmp.length() > 0) {
-      tmp.trim();
-      int eq = tmp.indexOf('=');
-      if (eq < 0) break;
-      int sc = tmp.indexOf(';', eq);
-      int val = (sc >= 0) ? tmp.substring(eq + 1, sc).toInt() : tmp.substring(eq + 1).toInt();
-      postControlsPos++;
-      if      (postControlsPos == 2) stoveOnOff     = val;
-      else if (postControlsPos == 3) stoveOpMode    = val;
-      else if (postControlsPos == 4) stovePower      = val;
-      else if (postControlsPos == 5) { stoveTempTarget = val; pendingPostControls = false; }
-      if (sc < 0) break;
-      tmp = tmp.substring(sc + 1);
-    }
-    if (stoveTempTarget >= 0) {
-      addLog("--- Stove controls: onOff=" + String(stoveOnOff) + " opMode=" + String(stoveOpMode) +
-             " power=" + String(stovePower) + " target=" + String(stoveTempTarget) + " (=" + String(stoveTempTarget/10) + "." + String(stoveTempTarget%10) + "°C)");
-      syncCtrlFromStove();
-    }
-    return;
-  }
-
-  if (pendingPostControls && raw.length() > 1 && raw[0] == '=') {
-    pendingPostControls = false;
-    stoveTempTarget = raw.substring(1).toInt();
-    addLog("--- Stove controls: onOff=" + String(stoveOnOff) + " opMode=" + String(stoveOpMode) +
-           " power=" + String(stovePower) + " target=" + String(stoveTempTarget) + " (=" + String(stoveTempTarget/10) + "." + String(stoveTempTarget%10) + "°C)");
-    syncCtrlFromStove();
-    return;
-  }
-
-  if (raw.indexOf("POST_SENSORS") != -1) {
-    lastSensorsRaw   = raw;
-    sensorCount      = 0;
-    pendingSensorIdx = 0;
-    parseSensors(raw);
-    if (sensorCount == 0) {
-      pendingPostSensors = true;
-      addLog("--- SENSORS (multi-ligne)");
-    } else {
-      String f = "";
-      for (int i = 0; i < sensorCount; i++) f += " " + sensors[i].key + "=" + sensors[i].val + ";";
-      addLog("--- SENSORS:" + f);
-    }
-    return;
-  }
-
-  if (raw.indexOf("GET_NETWORKS_FINISHED") != -1) {
-    if (scanAwaitingGNF) {
-      scanAwaitingGNF = false;
-      delay(20);
-      sendGetCDCStatus(true, 7);
-      drainFor(300);
-      return;
-    }
-    if (!pollInProgress && !scanBusy) {
-      lastPollMs = millis(); lastSensorPollMs = lastPollMs;
-      pendingControlsWrite = false;
-      sendGetControls();
-      delay(50);
-      sendStove("GET_REVISION=0; revision=12201; frequency=30; \n");
-      sendStove("GET_FIRENET_STATUS=0; \n");
-      drainFor(100);
-      sendRaw("TRANSFER_COMPLETED\n");
-      drainFor(2000);
-      sendRaw("TRANSFER_COMPLETED\n");
-      drainFor(500);
-    }
-    return;
-  }
-
-  if (raw.indexOf("revision=") != -1 || raw.indexOf("POST_FIRENET") != -1) return;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Setup
-// ─────────────────────────────────────────────────────────────────────────────
-void setup() {
-  Serial.begin(115200);
-  delay(500);
-  addLog("--- OPEN FIRENET ---");
-
-  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
-    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
-      uint8_t reason = info.wifi_sta_disconnected.reason;
-      char buf[80];
-      snprintf(buf, sizeof(buf), "WiFi DISCONNECTED reason=%d (0x%02X) → retry in %lus",
-               reason, reason, wifiRetryDelayMs / 1000);
-      addLog(String(buf));
-      wifiNextRetryMs = millis() + wifiRetryDelayMs;
-      if (wifiRetryDelayMs < 600000) wifiRetryDelayMs = min(wifiRetryDelayMs * 2, 600000UL);
-    } else if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
-      addLog("WiFi STA_CONNECTED (association OK)");
-    } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
-      wifiRetryDelayMs = 5000;
-      addLog("WiFi GOT_IP: " + WiFi.localIP().toString());
-    }
-  });
-
-  WiFi.persistent(false);
-  WiFi.setAutoReconnect(false);
-  WiFi.mode(WIFI_STA);
-  esp_wifi_set_ps(WIFI_PS_NONE);
-  addLog("WiFi MAC: " + WiFi.macAddress());
-
-  prefs.begin("rika", false);
-  wifiSsid  = prefs.getString("ssid",  "");
-  wifiPass  = prefs.getString("pass",  "");
-  stoveId   = prefs.getString("id",    "0000000");
-  stoveToken= prefs.getString("token", "00000000");
-
-  {
-    bool ssidOk = wifiSsid.length() > 0;
-    for (int i = 0; i < (int)wifiSsid.length() && ssidOk; i++) {
-      if ((uint8_t)wifiSsid[i] < 0x20 || (uint8_t)wifiSsid[i] > 0x7E) ssidOk = false;
-    }
-    if (!ssidOk && wifiSsid.length() > 0) {
-      addLog("NVS: SSID corrompu, effacement");
-      prefs.remove("ssid"); prefs.remove("pass");
-      wifiSsid = ""; wifiPass = "";
-    }
-  }
-
-  {
-    String savedCtrl = prefs.getString("ctrl", "");
-    if (savedCtrl.length() > 10) {
-      int trtIdx = savedCtrl.indexOf("tempRoomTarget=");
-      if (trtIdx >= 0) {
-        int val = savedCtrl.substring(trtIdx + 15).toInt();
-        if (val > 0 && val < 100) {
-          addLog("Stored ctrl: tempRoomTarget=" + String(val) + " (legacy °C format) → reset to default");
-          prefs.remove("ctrl");
-        } else {
-          desiredControls = savedCtrl;
-        }
-      } else {
-        desiredControls = savedCtrl;
-      }
-    }
-  }
-
-  if (wifiSsid.length() > 0) {
-    provisioningMode = false;
-    wifiSsidHex = ssidToHex(wifiSsid);
-    addLog("NVS: SSID=\"" + wifiSsid + "\" id=" + stoveId);
-
-    WiFi.setTxPower(WIFI_POWER_17dBm);
-    esp_wifi_set_max_tx_power(68);
-    {
-      wifi_config_t conf = {};
-      memcpy(conf.sta.ssid,     wifiSsid.c_str(), min(wifiSsid.length(), (size_t)32));
-      memcpy(conf.sta.password, wifiPass.c_str(), min(wifiPass.length(), (size_t)64));
-      conf.sta.threshold.authmode  = WIFI_AUTH_OPEN;
-      conf.sta.pmf_cfg.capable     = true;
-      conf.sta.pmf_cfg.required    = false;
-      esp_wifi_set_config(WIFI_IF_STA, &conf);
-    }
-    esp_wifi_set_max_tx_power(68);
-    wifiConnectPendingAt = millis() + 500;
-    addLog("WiFi WPA2/WPA3 connect (background): \"" + wifiSsid + "\"");
-  } else {
-    provisioningMode = true;
-    WiFi.persistent(false);
-    WiFi.disconnect(true, false);
-    WiFi.mode(WIFI_STA);
-    addLog("Provisioning mode: waiting for credentials from stove screen");
-    WiFi.scanNetworks(true);
-    scanBusy = true;
-    addLog("Scan WiFi proactif (provisioning boot)");
-  }
-
-  ArduinoOTA.begin();
-
-  server.on("/",              handleRoot);
-  server.on("/log",           handleLog);
-  server.on("/api/status",    handleApiStatus);
-  server.on("/api/sensors",   handleApiSensors);
-  server.on("/api/controls",  handleApiControls);
-  server.on("/reset-wifi",    handleResetWifi);
-  server.on("/restart",       handleRestart);
-  server.on("/update", HTTP_GET, handleOtaPage);
-  server.on("/update", HTTP_POST,
-    []() {
-      server.sendHeader("Connection", "close");
-      bool ok = !Update.hasError();
-      server.send(ok ? 200 : 500, "text/plain",
-                  ok ? "OK — rebooting..." : String("Error: ") + Update.errorString());
-      delay(500);
-      ESP.restart();
-    },
-    handleOtaUpload
+  char buf[700];
+  snprintf(buf, sizeof(buf),
+    "{"
+    "\"device\":{"
+      "\"name\":\"Open Firenet\","
+      "\"version\":\"" OPENFIRENET_VERSION "\","
+      "\"app_version\":\"" OPENFIRENET_VERSION "\","
+      "\"firmware_version\":\"" OPENFIRENET_VERSION "\","
+      "\"firmware_variant\":\"%s\","
+      "\"hardware_psram\":%s,"
+      "\"hardware_psram_size\":%u,"
+      "\"psram_build_supported\":%s,"
+      "\"psram_size\":%u,"
+      "\"free_psram\":%u,"
+      "\"ip\":\"%s\","
+      "\"mac\":\"%s\","
+      "\"wifi_ssid\":\"%s\","
+      "\"wifi_rssi\":%d,"
+      "\"uptime_seconds\":%lu,"
+      "\"free_heap\":%u,"
+      "\"ota_slot_bytes\":%u,"
+      "\"ota_password_set\":%s,"
+      "\"connected\":%s"
+    "},",
+      psramFound() ? "psram" : "standard",
+      firenet::hasHardwarePsram() ? "true" : "false",
+      (unsigned)firenet::hardwarePsramBytes(),
+      firenet::hasOctalPsram() ? "true" : "false",
+      psramFound() ? (unsigned)ESP.getPsramSize() : 0,
+      psramFound() ? (unsigned)ESP.getFreePsram() : 0,
+    firenet::networkIP().toString().c_str(),
+    stationMac().c_str(),
+    jsonEscape(WiFi.SSID()).c_str(),   // a network name may contain quotes
+    WiFi.RSSI(),
+    millis() / 1000UL,
+    ESP.getFreeHeap(),
+    // Size of the partition a wireless update is written to: a firmware larger than this cannot be installed
+    // over Wi-Fi (1,310,720 bytes on a board flashed with Arduino's default partition scheme).
+    (unsigned)ESP.getFreeSketchSpace(),
+    g_otaHash.length() == 64 ? "true" : "false",
+    (m.version_ack || m.v0_linked) ? "true" : "false"
   );
 
-  USB.VID(RIKA_VID);
-  USB.PID(RIKA_PID);
-  USB.productName("RIKA FireNet 2.0 USB-WiFi Stick");
-  USBSerial.begin();
-  USB.begin();
+  String j = String(buf) + jsonStoveSections() + ",";
+  j += g_extMgr.jsonState().c_str();
+  j += ",";
+  j += "\"wifi_mode\":\"" + String(g_isApMode ? "AP" : (firenet::ethernetEnabled ? "OFF" : "STA")) + "\",";
+  j += "\"ip\":\"" + firenet::networkIP().toString() + "\",";
+  j += "\"network_mode\":\"" + String(firenet::networkMode()) + "\",";
+  j += "\"ethernet_enabled\":" + String(firenet::ethernetEnabled ? "true" : "false") + ",";
+  j += "\"ethernet_connected\":" + String(firenet::ethernetEnabled && ETH.hasIP() ? "true" : "false") + ",";
+  j += "\"wifi_connected\":" + String(WiFi.status()==WL_CONNECTED?"true":"false") + ",";
+  j += "\"wifi_power_saving\":" + String(g_wifiPowerSaving?"true":"false") + ",";
+  j += "\"uptime_seconds\":" + String(millis() / 1000UL) + ",";
+  j += "\"write_enabled\":true,";
+  j += "\"version_ack\":" + String((m.version_ack || m.v0_linked) ? "true" : "false") + ",";
+  // version_profile: which family's probe got acked (DongleLink::DETECT_V3=0, DETECT_V28=1, DETECT_V1=2); a
+  // detected 2.28 still runs the DOMO/V3 protocol (generation=1), this label is for display only.
+  const char* verFrameLabel = m.version_profile == 0 ? "V3" : (m.version_profile == 1 ? "V28" : (m.version_profile == 2 ? "V1" : "?"));
+  j += "\"version_frame\":\"" + String(verFrameLabel) + "\",";
+  j += "\"generation\":" + String(m.generation) + ",";
+  // How many heating time slots a day the stove takes (the second one has no numeric code on firmware 2.25).
+  j += "\"schedule_slots_per_day\":" + String(m.v0_linked ? 1 : 2) + ",";
+  // The stove answers the numeric codes of firmware 2.25 and older: its error word has its own bit layout (see PROTOCOL.md).
+  j += "\"numeric_link\":" + String(m.v0_linked ? "true" : "false") + ",";
+  // USB link diagnostics: host_connected = a USB host (the stove) has enumerated the bridge on its native USB port;
+  // rx_bytes = bytes received from the stove since boot. Both stay false / 0 when the stove is plugged into the
+  // board's UART/COM port, when the cable has no data wires, or when the stove is off.
+  j += "\"usb\":{\"host_connected\":" + String((bool)USB ? "true" : "false") + ",\"rx_bytes\":" + String(m.rx_bytes) + "},";
+  j += "\"mqtt\":{\"enabled\":" + String(g_mqttCfg.enabled ? "true" : "false") + ",\"connected\":" + String(g_mqttConnected ? "true" : "false") + "},";
+  j += jsonHealth(false) + ",";
+  j += "\"frames_in\":" + String(m.frames_in) + ",";
+  j += "\"frames_out\":" + String(m.frames_out) + ",";
+  j += "\"revision\":" + String((long)m.revision) + ",";
+  j += "\"state_label\":\"" + String(stLabel) + "\",";
 
-  addLog("Bridge ready. Waiting for stove...");
+  // raw_sensors pour le tableau complet
+  j += "\"raw_sensors\":{";
+  bool first = true;
+  for (auto& kv : m.sensors) {
+    if (!first) j += ","; first = false;
+    j += "\"" + jsonEscape(String(kv.first.c_str())) + "\":" + String(kv.second);
+  }
+  j += "},";
+
+  // legacy status
+  j += "\"status\":{";
+  first = true;
+  for (auto& kv : m.status) {
+    if (!first) j += ","; first = false;
+    String val = (kv.first == "wpa2" && !kv.second.empty() && kv.second != "0") ? "********" : String(kv.second.c_str());
+    j += "\"" + jsonEscape(String(kv.first.c_str())) + "\":\"" + jsonEscape(val) + "\"";
+  }
+  j += "},";
+
+  // legacy controls_pos / sensors_pos
+  j += "\"sensors_pos\":[";
+  first = true;
+  for (long v : m.sensors_pos) { if (!first) j += ","; first = false; j += String(v); }
+  j += "],\"controls_pos\":[";
+  first = true;
+  for (long v : m.controls_pos) { if (!first) j += ","; first = false; j += String(v); }
+  if (m.v0_linked && m.controls_pos.empty()) {
+    // Firmware 2.25 has no positional list: give the 14 slots where the Home Assistant integration reads them (positions 7 to 20).
+    for (int i = 0; i < 21; i++) {
+      long v = 0;
+      if (i >= 7) { auto it = m.controls.find(firenet::ctrlName(i)); if (it != m.controls.end()) v = it->second; }
+      if (i) j += ",";
+      j += String(v);
+    }
+  }
+  j += "]}";
+
+  return j;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Boucle principale
-// ─────────────────────────────────────────────────────────────────────────────
-void loop() {
-  ArduinoOTA.handle();
-  server.handleClient();
-  unsigned long now = millis();
+static void handleState()   { web.send(200, "application/json", jsonState()); }
+static void handleVersion() {
+  char buf[220];
+  snprintf(buf, sizeof(buf),
+    "{\"app\":\"Open Firenet\",\"version\":\"" OPENFIRENET_VERSION "\",\"build_date\":\"%s\",\"build_time\":\"%s\",\"target\":\"ESP32-S3\"}",
+    __DATE__, __TIME__
+  );
+  web.send(200, "application/json", buf);
+}
+// The page is stored gzip-compressed (web_ui.h, generated from web/index.html) and decompressed by the browser.
+static void handleRoot() {
+  // The browser must ask again each time: a page kept from before a firmware update talks to the new firmware
+  // with old code (issue #105: a state the old page did not know, shown as "Split Log Check" in English).
+  web.sendHeader("Cache-Control", "no-cache");
+  web.sendHeader("Content-Encoding", "gzip");
+  web.send_P(200, "text/html", (PGM_P)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
+}
 
-  static bool wifiWas = false;
-  bool wifiNow = (WiFi.status() == WL_CONNECTED);
-  if (!wifiNow && !provisioningMode && wifiSsid.length() > 0
-      && wifiNextRetryMs > 0 && now >= wifiNextRetryMs) {
-    wifiNextRetryMs = 0;
-    addLog("WiFi retry (delay=" + String(wifiRetryDelayMs/1000) + "s) → WPA2/WPA3 connect");
+// GET/POST /api/txgap : délai entre trames envoyées au poêle (ms), borné à 50..600.
+// Pris en compte dès la prochaine évaluation de la file d'émission ; conservé en NVS.
+static void handleTxGap() {
+  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
+  if (web.method() == HTTP_POST) {
+    long ms = 0;
+    std::vector<std::pair<std::string, std::string>> kv;
+    firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+    for (const auto& p : kv) if (p.first == "ms") ms = atol(p.second.c_str());
+    if (ms <= 0 && web.hasArg("ms")) ms = web.arg("ms").toInt();
+    if (ms > 0) {
+      g_link->setTxGapMs((uint32_t)(ms < 0 ? 0 : ms));
+      prefs.begin("firenet", false);
+      prefs.putUInt("txgap", g_link->txGapMs());
+      prefs.end();
+    }
+  }
+  char buf[64];
+  snprintf(buf, sizeof buf, "{\"ms\":%u,\"default\":%u,\"min\":%u,\"max\":%u}",
+           (unsigned)g_link->txGapMs(), (unsigned)firenet::DongleLink::TX_GAP_MS,
+           (unsigned)firenet::DongleLink::TX_GAP_MIN_MS, (unsigned)firenet::DongleLink::TX_GAP_MAX_MS);
+  web.send(200, "application/json", buf);
+}
+
+// GET/POST/PUT /api/extensions : generic extension manager and shared I2C bus config
+static void handleExtensions() {
+  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
+  if (web.method() == HTTP_GET) {
+    web.send(200, "application/json", g_extMgr.jsonExtensions().c_str());
+    return;
+  }
+
+  if (web.method() != HTTP_POST && web.method() != HTTP_PUT) {
+    web.sendHeader("Allow", "GET, POST, PUT");
+    web.send(405, "application/json", "{\"error\":\"method_not_allowed\"}");
+    return;
+  }
+  // JSON body or form fields, as for /api/mqtt.
+  std::vector<std::pair<std::string, std::string>> kv;
+  firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+  for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
+
+  bool have_i2c = false;
+  int sda = g_extMgr.i2cBus().sda();
+  int scl = g_extMgr.i2cBus().scl();
+  std::string ext_id;
+  bool have_enabled = false;
+  bool ext_enabled = false;
+  std::map<std::string, std::string> ext_cfg;
+
+  for (const auto& p : kv) {
+    if (p.first == "sda" || p.first == "i2c_sda") { sda = atoi(p.second.c_str()); have_i2c = true; }
+    else if (p.first == "scl" || p.first == "i2c_scl") { scl = atoi(p.second.c_str()); have_i2c = true; }
+    else if (p.first == "id") { ext_id = p.second; }
+    else if (p.first == "enabled") { ext_enabled = (p.second == "true" || p.second == "1"); have_enabled = true; }
+    else { ext_cfg[p.first] = p.second; }
+  }
+
+  if (have_i2c) {
+    std::string err;
+    if (!g_extMgr.configureI2CPins(sda, scl, &err)) {
+      web.send(400, "application/json", ("{\"error\":\"" + jsonEscape(String(err.c_str())) + "\"}").c_str());
+      return;
+    }
+    g_extMgr.saveToNvs(prefs);
+    if (ext_id.empty()) {
+      web.send(200, "application/json", g_extMgr.jsonExtensions().c_str());
+      return;
+    }
+  }
+
+  if (!ext_id.empty()) {
+    if (!have_enabled) ext_enabled = g_extMgr.isEnabled(ext_id);
+    std::string err;
+    if (!g_extMgr.setExtensionConfig(ext_id, ext_enabled, ext_cfg, &err)) {
+      g_extMgr.saveToNvs(prefs);
+      web.send(400, "application/json", ("{\"error\":\"" + jsonEscape(String(err.c_str())) + "\"}").c_str());
+      return;
+    }
+    g_extMgr.saveToNvs(prefs);
+    web.send(200, "application/json", g_extMgr.jsonExtensions().c_str());
+    return;
+  }
+
+  web.send(400, "application/json", "{\"error\":\"Missing i2c pins or extension id\"}");
+}
+
+// ---------------------------------------------------------------- bridge health (issue #74)
+// Cause of the last restart. The chip tells power-on, brown-out, crash and watchdog by itself; for a restart the
+// firmware asks for, it only says "software". The reason is then left in memory that survives a software restart
+// but not a power cut (RTC, no flash wear), with a marker so that leftovers are never read as a reason.
+enum RestartNote : uint32_t { NOTE_NONE = 0, NOTE_USER, NOTE_WIFI_CHANGE, NOTE_UPDATE, NOTE_STOVE_SILENT, NOTE_STOVE_LOST };
+static const uint32_t RESTART_NOTE_MAGIC = 0x0F17E7A5;
+RTC_NOINIT_ATTR static uint32_t g_restartNoteMagic;
+RTC_NOINIT_ATTR static uint32_t g_restartNote;
+static const char* g_restartReason = "unknown";
+static volatile uint32_t g_wifiDisconnects = 0;   // Wi-Fi drops after a successful connection, since boot
+static volatile bool     g_wifiUp = false;
+static volatile uint32_t g_mqttDisconnects = 0;   // broker connections lost, since boot
+
+// (uint32_t, not RestartNote: the Arduino build puts its generated prototypes above the enum)
+static void noteRestart(uint32_t note) { g_restartNote = note; g_restartNoteMagic = RESTART_NOTE_MAGIC; }
+static void restartBecause(uint32_t note) { noteRestart(note); ESP.restart(); }
+
+// Called once at boot, before anything can ask for a restart.
+static void readRestartReason() {
+  uint32_t note = (g_restartNoteMagic == RESTART_NOTE_MAGIC) ? g_restartNote : (uint32_t)NOTE_NONE;
+  g_restartNoteMagic = 0; g_restartNote = NOTE_NONE;
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  g_restartReason = "power_on"; break;
+    case ESP_RST_BROWNOUT: g_restartReason = "brownout"; break;
+    case ESP_RST_PANIC:    g_restartReason = "crash"; break;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      g_restartReason = "watchdog"; break;
+    case ESP_RST_EXT:      g_restartReason = "reset_button"; break;
+    case ESP_RST_USB:      g_restartReason = "usb"; break;
+    case ESP_RST_SW:
+      g_restartReason = note == NOTE_USER ? "user" : note == NOTE_WIFI_CHANGE ? "wifi_change"
+                      : note == NOTE_UPDATE ? "update" : note == NOTE_STOVE_SILENT ? "stove_silent" : note == NOTE_STOVE_LOST ? "stove_lost" : "software";
+      break;
+    default:               g_restartReason = "unknown"; break;
+  }
+}
+
+// The last crash, read from the core dump the chip leaves in flash (partition "coredump") when the program panics. The dump stays until
+// another crash overwrites it, so it can be older than the last restart: its firmware SHA tells which firmware it comes from.
+static firenet::CrashInfo g_crash;
+static void loadCrashInfo() {
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+  if (esp_core_dump_image_check() != ESP_OK) return;
+  esp_core_dump_summary_t* s = (esp_core_dump_summary_t*)malloc(sizeof(esp_core_dump_summary_t));
+  if (!s) return;
+  if (esp_core_dump_get_summary(s) == ESP_OK) {
+    strlcpy(g_crash.task, s->exc_task, sizeof g_crash.task);
+    g_crash.pc = s->exc_pc; g_crash.cause = s->ex_info.exc_cause; g_crash.faultAddress = s->ex_info.exc_vaddr;
+    g_crash.depth = s->exc_bt_info.depth > 16 ? 16 : s->exc_bt_info.depth;
+    for (uint32_t i = 0; i < g_crash.depth; i++) g_crash.bt[i] = s->exc_bt_info.bt[i];
+    g_crash.corrupted = s->exc_bt_info.corrupted;
+    strlcpy(g_crash.elfSha, (const char*)s->app_elf_sha256, sizeof g_crash.elfSha);
+    g_crash.valid = true;
+    DBG.printf("[crash] last crash: task %s, pc 0x%08x, cause %u, firmware %s\n", g_crash.task, (unsigned)g_crash.pc, (unsigned)g_crash.cause, g_crash.elfSha);
+  }
+  free(s);
+#endif
+}
+
+// The "health" object of /api/state. `forMqtt` leaves out the value that changes every second (age of the last
+// frame) and rounds the temperature, so that the published state only changes when something happened.
+static String jsonHealth(bool forMqtt) {
+  const auto& m = g_link->model();
+  float t = temperatureRead();
+  String j = "\"health\":{";
+  j += "\"restart_reason\":\"" + String(g_restartReason) + "\",";
+  j += "\"min_free_heap\":" + String((unsigned)ESP.getMinFreeHeap()) + ",";
+  j += "\"chip_temperature\":" + (isnan(t) ? String("null") : (forMqtt ? String((int)lroundf(t)) : String(t, 1))) + ",";
+  j += "\"wifi_disconnects\":" + String((unsigned)g_wifiDisconnects) + ",";
+  if (!forMqtt) {
+    j += "\"stove_last_frame_seconds\":" + (m.rx_bytes == 0 ? String("null") : String((millis() - m.last_rx_ms) / 1000UL)) + ",";
+  }
+  j += "\"stove_detections\":" + String(m.detections) + ",";
+  j += "\"stove_link_losses\":" + String(m.link_losses) + ",";
+  j += "\"stove_rx_dropped_bytes\":" + String((unsigned)g_stoveRxDropped) + ",";
+  j += "\"mqtt_disconnects\":" + String((unsigned)g_mqttDisconnects);
+  if (!forMqtt) {
+    char sha[17] = ""; esp_app_get_elf_sha256(sha, sizeof sha);
+    j += ",\"elf_sha256\":\"" + String(sha) + "\"";
+    if (g_crash.valid) j += ",\"crash\":" + String(firenet::crashJson(g_crash).c_str());
+  }
+  j += "}";
+  return j;
+}
+
+static void handleRestart() {
+  web.send(200, "application/json", "{\"ok\":true,\"reboot\":true}");
+  delay(300); restartBecause(NOTE_USER);
+}
+
+
+// ---- Self-update (see firenet_update_task.h). Installing needs an explicit POST; the stove must be off. ----
+static firenet::Updater* g_updater = nullptr;
+
+// What the small screen shows, from the same values as /api/state. Called from loop() once a second.
+static void updateDisplay() {
+  using firenet::DisplaySnapshot;
+  const auto& m = g_link->model();
+  DisplaySnapshot d;
+  d.linked = m.rx_bytes > 0 && m.version_ack;
+  d.silent = d.linked && (millis() - m.last_rx_ms) > 180000UL;
+  if (d.linked) {
+    long mainSt = sensorValue(m, "mainState", 1);
+    const char* stName; const char* stLabel; bool burning;
+    mainStateNames(mainSt, sensorValue(m, "subState", 0), sensorValue(m, "flame", 0), stName, stLabel, burning);
+    // Main state 1 is "Off" or "Standby" according to the sub-state: until the stove has sent the sub-state, say nothing
+    // rather than "Off" (seen after a restart of the bridge: Off for one screen, then Standby).
+    bool subKnown = m.sensors.count("subState") || (size_t)firenet::sensIndexByName("subState") < m.sensors_pos.size();
+    if (mainSt != 1 || subKnown) {
+      d.mainState = (int)mainSt; d.burning = burning;
+      snprintf(d.stateLabel, sizeof d.stateLabel, "%s", stLabel);
+      snprintf(d.stateKey, sizeof d.stateKey, "%s", stName);
+    }
+    long room = sensorValue(m, "roomTemp", 1024);
+    if (room != 1024) d.room10 = (int)room;                  // tenths of a degree; 1024 = no room sensor
+    if (m.sensors.count("flame")) d.flame = (int)sensorValue(m, "flame", 0);
+    if (mainSt == 4 || mainSt == 5) d.powerPct = (int)sensorValue(m, "stageCur", 0); else d.powerPct = 0;
+    if (m.controls.count("roomTarget")) d.target10 = (int)controlValue(m, "roomTarget", 200);
+    long mode = controlValue(m, "mode", -1);
+    d.comfort = (mode == 2);
+    d.mode = (int)mode;
+    if (m.sensors.count("serviceCountdown")) d.serviceKg = (int)sensorValue(m, "serviceCountdown", 0);
+    // 0 hours is how a slow sensor group looks until the stove has sent it (seen after a restart of the bridge): not shown then.
+    if (m.sensors.count("pelletHours") && sensorValue(m, "pelletHours", 0) > 0) d.hours = (int)sensorValue(m, "pelletHours", 0);
+    if (m.sensors.count("logRuntime") && sensorValue(m, "logRuntime", 0) > 0) d.logHours = (int)(sensorValue(m, "logRuntime", 0) / 60);
+    d.errCode = sensorValue(m, "errMask32", 0);
+    d.hopperOpen = m.sensors.count("hopperLidClosed") && sensorValue(m, "hopperLidClosed", 1) == 0;
+  }
+  snprintf(d.ip, sizeof d.ip, "%s", firenet::networkIP().toString().c_str());
+  d.wifi = g_isApMode || WiFi.status() == WL_CONNECTED;
+  d.rssi = WiFi.RSSI();
+  d.mqttOn = g_mqttCfg.enabled; d.mqttUp = g_mqttConnected;
+  snprintf(d.version, sizeof d.version, "%s", OPENFIRENET_VERSION);
+  d.updateAvailable = g_updater && strcmp(g_updater->status().state, "available") == 0;
+  d.config = g_dispCfg;
+  g_display.update(d);
+}
+static bool g_imageConfirmed = false;
+
+static std::string stoveStateName() {
+  if (!g_link) return "unknown";
+  const auto& m = g_link->model();
+  const char* stName; const char* stLabel; bool isBurning;
+  mainStateNames(sensorValue(m, "mainState", 1), sensorValue(m, "subState", 0), sensorValue(m, "flame", 0), stName, stLabel, isBurning);
+  return stName;
+}
+
+static void sendUpdateStatus() {
+  auto s = g_updater->status();
+  String j = "{\"state\":\"" + String(s.state) + "\",\"current\":\"" + String(s.current.c_str()) + "\",\"latest\":\"" + String(s.latest.c_str())
+    + "\",\"percent\":" + String(s.percent) + ",\"error\":\"" + String(s.error.c_str()) + "\",\"stove_blocks\":" + (s.stoveBlocks ? "true" : "false")
+    + ",\"auto_check\":" + (s.autoCheck ? "true" : "false") + ",\"check_hours\":" + String(s.checkHours) + ",\"last_check\":" + String(s.lastCheckAgoS) + "}";
+  web.send(200, "application/json", j);
+}
+// GET /api/update: status. POST /api/update: {"action":"check"} or {"action":"install"} or
+// {"auto_check":true,"check_hours":24} (12, 24 or 168; check_hours may be left out).
+static void handleUpdate() {
+  if (web.method() == HTTP_GET) { sendUpdateStatus(); return; }
+  String b = web.arg("plain");
+  auto sub = [&](const char* k) { int i = b.indexOf(k); if (i < 0) return String(); String r = b.substring(i + strlen(k)); r.trim(); return r; };
+  if (b.indexOf("\"action\"") >= 0) {
+    bool check = b.indexOf("\"check\"") >= 0, install = b.indexOf("\"install\"") >= 0;
+    if (check == install) { web.send(400, "application/json", "{\"ok\":false,\"error\":\"action must be check or install\"}"); return; }
+    if (!(check ? g_updater->requestCheck() : g_updater->requestInstall())) {
+      web.send(409, "application/json", "{\"ok\":false,\"error\":\"busy, nothing to install, or the stove is not off\"}"); return;
+    }
+    web.send(202, "application/json", "{\"ok\":true}");
+    return;
+  }
+  String a = sub("\"auto_check\":"), h = sub("\"check_hours\":");
+  if (!(a.startsWith("true") || a.startsWith("false"))) { web.send(400, "application/json", "{\"ok\":false,\"error\":\"expected action, or auto_check true/false\"}"); return; }
+  int hours = h.isEmpty() ? 0 : h.toInt();
+  if (!h.isEmpty() && hours != 12 && hours != 24 && hours != 168) { web.send(400, "application/json", "{\"ok\":false,\"error\":\"check_hours must be 12, 24 or 168\"}"); return; }
+  g_updater->setAuto(a.startsWith("true"), hours);
+  sendUpdateStatus();
+}
+
+// POST /api/wifi  ssid=<..>&pass=<..>  -> enregistre et redémarre en STA.
+// Répond en HTML (et non JSON) : la page est soumise par un <form> natif afin de
+// fonctionner dans les navigateurs de portail captif (macOS/iOS) qui bloquent fetch()
+// et suppriment confirm()/alert() (issue #8). La navigation affiche cette page de
+// confirmation, puis la carte redémarre.
+static void handleWifi() {
+  if (!web.hasArg("ssid") || web.arg("ssid").length() == 0) {
+    web.send(400, "text/html; charset=utf-8",
+      "<!doctype html><meta charset=\"utf-8\">"
+      "<body style=\"font-family:sans-serif;padding:24px\">"
+      "<h2>SSID manquant / Missing SSID</h2><p><a href=\"/\">&larr; Retour / Back</a></p>");
+    return;
+  }
+  prefs.begin("firenet", false);
+  prefs.putString("eth_board", "none");
+  g_ethBoard = "none";
+  prefs.putString("ssid", web.arg("ssid"));
+  prefs.putString("pass", web.hasArg("pass") ? web.arg("pass") : "");
+  prefs.end();
+  web.send(200, "text/html; charset=utf-8",
+    "<!doctype html><html><head><meta charset=\"utf-8\">"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    "<title>Open Firenet</title></head>"
+    "<body style=\"margin:0;background:#0c0f17;color:#f1f5f9;font-family:sans-serif;"
+    "display:flex;align-items:center;justify-content:center;min-height:100vh;"
+    "padding:24px;box-sizing:border-box\">"
+    "<div style=\"background:#161b26;border:1px solid #232a3b;border-radius:16px;"
+    "padding:32px;max-width:440px;width:100%;text-align:center\">"
+    "<div style=\"font-size:48px;margin-bottom:16px\">&#128260;</div>"
+    "<h2 style=\"margin:0 0 12px\">Red&eacute;marrage&hellip; / Rebooting&hellip;</h2>"
+    "<p style=\"color:#94a3b8;line-height:1.6;margin:0 0 24px\">"
+    "R&eacute;seau enregistr&eacute;. Reconnectez votre appareil &agrave; votre WiFi "
+    "habituel, puis ouvrez :<br>Settings saved. Reconnect your device to your home WiFi, "
+    "then open:</p>"
+    "<a href=\"http://open-firenet.local\" style=\"display:inline-block;width:100%;"
+    "box-sizing:border-box;background:#38bdf8;color:#0c0f17;font-weight:700;padding:14px;"
+    "border-radius:10px;text-decoration:none\">http://open-firenet.local</a></div></body></html>");
+  delay(300); restartBecause(NOTE_WIFI_CHANGE);
+}
+// Optional password for wireless updates (issue #77). It can only be set or removed over the USB serial port
+// (SETOTAPASS, sent by the installer), never over the network: whoever holds the bridge decides, and a device on
+// the network cannot set one first to lock the owner out. Only its SHA-256 is kept, which is what the update
+// library works with. A full flash over USB erases it.
+static void loadOtaPassword() {
+  prefs.begin("firenet", true);
+  g_otaHash = prefs.getString("ota_hash", "");
+  prefs.end();
+  if (g_otaHash.length() != 64) g_otaHash = "";
+}
+static String sha256Hex(const String& text) {
+  uint8_t digest[32];
+  mbedtls_sha256((const unsigned char*)text.c_str(), text.length(), digest, 0);
+  char hex[65];
+  for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+  return String(hex);
+}
+
+// POST /api/forget -> efface le WiFi, repasse en AP au prochain boot
+static void handleForget() {
+  // The update password stays: erasing it from the network would defeat it.
+  prefs.begin("firenet", false); prefs.clear();
+  if (g_otaHash.length() == 64) prefs.putString("ota_hash", g_otaHash);
+  prefs.end();
+  web.send(200,"application/json","{\"ok\":true}");
+  delay(300); restartBecause(NOTE_WIFI_CHANGE);
+}
+
+// Option C — provisioning par commande série (UART0 DBG et CDC TinyUSB STOVE) :
+//   SETWIFI:<ssid>:<password>
+// Le SSID s'arrête au premier ':' ; tout le reste est le mot de passe (donc un
+// mot de passe contenant ':' est accepté). Enregistre en NVS.
+//   SETOTAPASS:<password>   sets the password asked for wireless updates; an empty password removes it.
+// A new password is applied at once. A removal only takes effect at the next restart: the update library has no
+// way to clear its password. g_otaHash always follows what is stored, since handleForget writes it back.
+static bool applySetOtaPass(const String& line, Print& out) {
+  if (!line.startsWith("SETOTAPASS:")) return false;
+  String pass = line.substring(11);
+  g_otaHash = pass.length() > 0 ? sha256Hex(pass) : "";
+  prefs.begin("firenet", false);
+  if (g_otaHash.length() == 64) prefs.putString("ota_hash", g_otaHash); else prefs.remove("ota_hash");
+  prefs.end();
+  if (g_otaHash.length() == 64) ArduinoOTA.setPasswordHash(g_otaHash.c_str());
+  const char* what = pass.length() > 0 ? "password set" : "password removed, effective after restart";
+  DBG.printf("[ota] SETOTAPASS OK %s\n", what);
+  if ((Print*)&out != (Print*)&DBG) { out.printf("[ota] SETOTAPASS OK %s\r\n", what); out.flush(); }
+  return true;
+}
+
+// SETETH:none | SETETH:waveshare_s3_eth; restart after changing the board.
+static bool applySetEthernet(const String& line, Print& out) {
+  if (!line.startsWith("SETETH:")) return false;
+  String board = line.substring(7); board.trim();
+  bool ok = firenet::validEthernetBoard(board);
+  if (ok && board != g_ethBoard) {
+    g_ethBoard = board;
+    prefs.begin("firenet", false); prefs.putString("eth_board", board); prefs.end();
+  }
+  out.println(ok ? "[eth] SETETH OK, effective after restart" : "[eth] SETETH: none or waveshare_s3_eth");
+  out.flush();
+  return true;
+}
+
+// Same setting over the LAN; changes apply at the next restart.
+static void handleEthernet() {
+  if (web.method() == HTTP_POST) {
+    String board = web.arg("board");
+    if (!firenet::validEthernetBoard(board)) {
+      web.send(400, "application/json", "{\"error\":\"unknown board\"}"); return;
+    }
+    if (board != g_ethBoard) {
+      g_ethBoard = board;
+      prefs.begin("firenet", false); prefs.putString("eth_board", board); prefs.end();
+    }
+  }
+  web.send(200, "application/json", String("{\"board\":\"") + g_ethBoard +
+           "\",\"restart_needed\":" + ((g_ethBoard != "none") != firenet::ethernetEnabled ? "true" : "false") + "}");
+}
+
+// SETDISPLAY:none | SETDISPLAY:tdongle | SETDISPLAY:pocket_dongle   chooses the board whose screen is driven; applied at the next restart.
+// The way back when a screen was switched on by mistake on a board that has none.
+static bool applySetDisplay(const String& line, Print& out) {
+  if (!line.startsWith("SETDISPLAY:")) return false;
+  String b = line.substring(11); b.trim();
+  bool ok = firenet::DisplayConfig::validBoard(b.c_str());
+  if (ok) { g_dispBoard = b; prefs.begin("firenet", false); prefs.putString("disp_board", g_dispBoard); prefs.end(); }
+  const char* msg = ok ? "[display] SETDISPLAY OK, effective after restart" : "[display] SETDISPLAY: none, tdongle or pocket_dongle";
+  DBG.println(msg);
+  if ((Print*)&out != (Print*)&DBG) { out.print(msg); out.print("\r\n"); out.flush(); }
+  return true;
+}
+
+// GETINFO  returns the dongle's MAC, local IP and firmware version over the serial port.
+static bool applyGetInfo(const String& line, Print& out) {
+  if (line != "GETINFO" && line != "GETINFO:") return false;
+  String mac = stationMac();
+  String ip = firenet::networkConnected() ? firenet::networkIP().toString() : "";
+  String msg = String("[info] MAC=") + mac + " IP=" + ip + " VER=" + OPENFIRENET_VERSION;
+  DBG.println(msg);
+  if ((Print*)&out != (Print*)&DBG) {
+    out.print(msg);
+    out.print("\r\n");
+    out.flush();
+  }
+  return true;
+}
+
+static bool applySetWifi(const String& line, Print& out) {
+  if (line.startsWith("SETWIFI:")) {
+    String rest = line.substring(8);       // after "SETWIFI:"
+    int sep = rest.indexOf(':');
+    if (sep > 0) {
+      String ssid = rest.substring(0, sep);
+      String pass = rest.substring(sep + 1);
+      prefs.begin("firenet", false);
+      prefs.putString("eth_board", "none");
+      g_ethBoard = "none";
+      prefs.putString("ssid", ssid);
+      prefs.putString("pass", pass);
+      prefs.end();
+      DBG.printf("[wifi] SETWIFI OK ssid=\"%s\"\n", ssid.c_str());
+      if ((Print*)&out != (Print*)&DBG) {
+        out.printf("[wifi] SETWIFI OK ssid=\"%s\"\r\n", ssid.c_str());
+        out.flush();
+      }
+      return true;
+    } else {
+      DBG.println("[wifi] SETWIFI: format attendu -> SETWIFI:<ssid>:<password>");
+      if ((Print*)&out != (Print*)&DBG) {
+        out.println("[wifi] SETWIFI: format attendu -> SETWIFI:<ssid>:<password>");
+        out.flush();
+      }
+    }
+  }
+  return false;
+}
+
+static void handleSerialProvisioning() {
+  static String dbgLine;
+  while (DBG.available()) {
+    char c = (char)DBG.read();
+    if (c == '\n' || c == '\r') {
+      if (dbgLine.length() > 0) {
+        if (!applyGetInfo(dbgLine, DBG) && !applySetOtaPass(dbgLine, DBG) && !applySetDisplay(dbgLine, DBG) && !applySetEthernet(dbgLine, DBG)) applySetWifi(dbgLine, DBG);
+        dbgLine = "";
+      }
+    } else if (dbgLine.length() < 160) {
+      dbgLine += c;
+    }
+  }
+
+  static String stoveLine;
+  while (STOVE.available()) {
+    uint8_t b = (uint8_t)STOVE.read();
+    if (g_link) g_link->onByte(b);
+    if (g_v0) g_v0->onByte(b);
+    char c = (char)b;
+    if (c == '\n' || c == '\r') {
+      if (stoveLine.length() > 0) {
+        if (!applyGetInfo(stoveLine, STOVE) && !applySetOtaPass(stoveLine, STOVE) && !applySetDisplay(stoveLine, STOVE) && !applySetEthernet(stoveLine, STOVE)) applySetWifi(stoveLine, STOVE);
+        stoveLine = "";
+      }
+    } else {
+      if (stoveLine.length() == 0) {
+        if (c == 'S' || c == 'G') stoveLine += c;
+      } else if (stoveLine.length() < 160) {
+        stoveLine += c;
+        if (stoveLine.length() == 7 && stoveLine.startsWith("GETINFO")) {
+          // command matches
+        } else if (stoveLine.length() == 8 && stoveLine != "SETWIFI:" && stoveLine != "SETOTAPA" && !stoveLine.startsWith("SETETH:") && !stoveLine.startsWith("GETINFO")) {
+          stoveLine = "";
+        }
+      }
+    }
+  }
+}
+
+static void startApMode() {
+  g_isApMode = true;
+  // With a saved network the bridge keeps trying to join it while the setup access point is up: after a power
+  // cut the home router takes minutes to come back, long after the bridge has started (issue #82). Without one
+  // (first setup), only the access point.
+  WiFi.mode(!firenet::ethernetEnabled && wifiSsid.length() ? WIFI_AP_STA : WIFI_AP);
+  WiFi.softAP("Open-Firenet-Setup");   // réseau ouvert (sans mot de passe)
+  dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
+  dnsServer.start(53, "*", WiFi.softAPIP());
+  DBG.printf("[wifi] AP Open-Firenet-Setup (DNS captif actif) IP: %s\n",
+             WiFi.softAPIP().toString().c_str());
+}
+
+static void handleCaptiveRedirect() {
+  if (g_isApMode) {
+    web.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+    web.send(302, "text/plain", "");
+  } else {
+    web.sendHeader("Location", String("http://") + firenet::networkIP().toString() + "/", true);
+    web.send(302, "text/plain", "");
+  }
+}
+
+// GET /api/scan -> scanne les réseaux 2.4 GHz et renvoie un tableau JSON
+static void handleScan() {
+  int n = WiFi.scanComplete();
+  if (n == -2) {
+    WiFi.scanNetworks(true);
+    web.send(202, "application/json", "{\"status\":\"scanning\"}");
+    return;
+  }
+  if (n == -1) {
+    web.send(202, "application/json", "{\"status\":\"scanning\"}");
+    return;
+  }
+
+  String json = "[";
+  std::vector<String> seen;
+  int count = 0;
+  for (int i = 0; i < n; ++i) {
+    String ssid = WiFi.SSID(i);
+    if (ssid.length() == 0) continue;
+    bool dup = false;
+    for (const auto& s : seen) { if (s == ssid) { dup = true; break; } }
+    if (dup) continue;
+    seen.push_back(ssid);
+
+    if (count > 0) json += ",";
+    json += "{\"ssid\":\"" + jsonEscape(ssid) + "\",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
+    count++;
+  }
+  json += "]";
+  WiFi.scanDelete();
+  web.send(200, "application/json", json);
+}
+
+// ------------------------------------------------ API compatibilité open-firenet & Home Assistant
+// Journal : tampon circulaire statique (aucune allocation, aucune copie → pas de
+// fragmentation du tas). Les lignes identiques consécutives sont regroupées en une seule
+// ligne « xN » pour qu'une rafale ne chasse pas le reste du journal.
+// 32 KB: the ring is reserved in RAM at boot, so it is taken from the free memory at all times. 96 KB left a DOMO
+// 2.29 with only ~25 KB of free heap at its lowest; 48 KB left 14 KB during a TLS connection to an MQTT broker.
+// Repeated lines are merged, so 32 KB still holds a few minutes of normal traffic.
+// The history of the exchanges with the stove: 16 kB by default (256 kB when PSRAM is present), 32 kB when the owner asks for it (Bridge > System). It is allocated
+// at start, so a change applies at the next restart; when the memory is not there, the smaller size is used.
+static const size_t LOG_RING_SMALL = 16 * 1024, LOG_RING_LARGE = 32 * 1024, LOG_RING_PSRAM = 256 * 1024;
+static char*    g_logRing = nullptr;
+static size_t   g_logSize = 0;               // bytes of g_logRing, 0 until allocated
+static size_t   g_logWantedKb = 16;          // the stored choice
+static uint64_t g_logTotal = 0;             // octets écrits depuis le boot (position absolue)
+static std::mutex g_logMx;                  // logEntry() est aussi appelé depuis des callbacks USB
+static String   g_pendKey;                  // "dir\x01msg" de la ligne en attente de regroupement
+static String   g_pendLine;                 // "[ms][dir] msg" de sa première occurrence
+static uint32_t g_pendCount = 0, g_pendLastMs = 0;
+
+static void logRingBegin() {
+  Preferences lp; lp.begin("firenet", true);
+  uint16_t stored = lp.getUShort("log_kb", lp.getUChar("log_kb", 0));
+  lp.end();
+  if (psramFound()) {
+    g_logWantedKb = (stored == 16 || stored == 32 || stored == 256) ? stored : 256;
+    size_t want = g_logWantedKb * 1024;
+    g_logRing = (char*)ps_malloc(want);
+    if (g_logRing) { g_logSize = want; return; }
+  }
+  g_logWantedKb = (stored == 32) ? 32 : 16;
+  size_t want = g_logWantedKb == 32 ? LOG_RING_LARGE : LOG_RING_SMALL;
+  g_logRing = (char*)malloc(want);
+  g_logSize = g_logRing ? want : 0;
+  if (!g_logRing && want != LOG_RING_SMALL) { g_logRing = (char*)malloc(LOG_RING_SMALL); g_logSize = g_logRing ? LOG_RING_SMALL : 0; }
+}
+
+static void logRingWrite(const char* p, size_t n) {
+  if (!g_logSize) return;
+  for (size_t i = 0; i < n; ) {
+    size_t at = (size_t)(g_logTotal % g_logSize);
+    size_t k = g_logSize - at; if (k > n - i) k = n - i;
+    memcpy(g_logRing + at, p + i, k);
+    g_logTotal += k; i += k;
+  }
+}
+static void logFlushPendingLocked() {
+  if (!g_pendCount) return;
+  logRingWrite(g_pendLine.c_str(), g_pendLine.length());
+  if (g_pendCount > 1) {
+    char t[48]; int n = snprintf(t, sizeof t, "  x%u (last=%u)", (unsigned)g_pendCount, (unsigned)g_pendLastMs);
+    logRingWrite(t, (size_t)n);
+  }
+  logRingWrite("\n", 1);
+  g_pendCount = 0;
+}
+
+static void logEntry(const char* dir, const std::string& msg) {
+  // Concaténation directe (pas de tampon fixe) : une longue trame n'est jamais tronquée.
+  uint32_t ms = (uint32_t)millis();
+  String key = String(dir) + "\x01" + msg.c_str();
+  std::lock_guard<std::mutex> lk(g_logMx);
+  if (g_pendCount && key == g_pendKey) { g_pendCount++; g_pendLastMs = ms; return; }
+  logFlushPendingLocked();
+  g_pendKey = key;
+  g_pendLine = "[" + String((unsigned long)ms) + "][" + dir + "] " + msg.c_str();
+  g_pendCount = 1; g_pendLastMs = ms;
+}
+
+// ── USB control-channel diagnostics (DTR/RTS, line coding) ────────────────
+// Testing hypothesis (HA community forum + issue #4): the 0x16→0x33 probe
+// loop some stoves get stuck in (firmware ~2.25-2.28) repeats identically
+// even with zero reply from the dongle, which points away from CDC *data*
+// content and toward the USB *control* transfers (SET_CONTROL_LINE_STATE /
+// SET_LINE_CODING) that nothing in this codebase has ever logged before.
+// Counts the bytes from the stove that the USB receive buffer had no room for (g_stoveRxDropped). The stove sends its 88 values as one message of
+// about 1.3 kB; with the library's default buffer of 256 bytes, a main loop busy for a moment lost what followed
+// byte 256, which cut a name in two ("gridMoto" + the end of a later name) and left the values in between stale.
+static void onUsbCdcRxOverflow(void* arg, esp_event_base_t base, int32_t id, void* data) {
+  g_stoveRxDropped += ((arduino_usb_cdc_event_data_t*)data)->rx_overflow.dropped_bytes;
+}
+static void onUsbCdcLineState(void* arg, esp_event_base_t base, int32_t id, void* data) {
+  auto* p = (arduino_usb_cdc_event_data_t*)data;
+  char b[48];
+  snprintf(b, sizeof b, "line_state dtr=%d rts=%d", p->line_state.dtr, p->line_state.rts);
+  logEntry("usb", b);
+}
+static void onUsbCdcLineCoding(void* arg, esp_event_base_t base, int32_t id, void* data) {
+  auto* p = (arduino_usb_cdc_event_data_t*)data;
+  char b[80];
+  snprintf(b, sizeof b, "line_coding baud=%lu stop=%u parity=%u bits=%u",
+           (unsigned long)p->line_coding.bit_rate, p->line_coding.stop_bits,
+           p->line_coding.parity, p->line_coding.data_bits);
+  logEntry("usb", b);
+}
+
+// The API answers its own page and clients that are not browsers; a page of another website gets a 403 before
+// any handler runs (see firenet_web_guard.h, issue #77). No Access-Control-Allow-Origin is sent any more.
+// Domains added by the owner in the Bridge tab (section Access), kept in the settings.
+static std::vector<std::string> g_extraHosts;
+static void applyWifiPowerSaving() {
+  WiFi.setSleep(g_wifiPowerSaving ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+}
+static void loadExtraHosts() {
+  prefs.begin("firenet", true);
+  g_extraHosts = firenet::webguard::parseExtraHosts(prefs.getString("web_hosts", "").c_str());
+  prefs.end();
+}
+
+static bool webGuard(WebServer& server, Middleware::Callback next) {
+  std::string path = server.uri().c_str();
+  std::string host = server.hostHeader().c_str();
+  std::string origin = server.header("Origin").c_str();
+  if (firenet::webguard::requestAllowed(path, host, origin, g_extraHosts)) return next();
+  DBG.printf("[web] refused %s (Host \"%s\", Origin \"%s\")\n", path.c_str(), host.c_str(), origin.c_str());
+  std::string ip = firenet::networkIP().toString().c_str();
+  server.send(403, "application/json", firenet::webguard::refusalJson(host, origin, ip, g_extraHosts).c_str());
+  return true;
+}
+
+// GET /api/access: the domains added by the owner, and the name this request was addressed to.
+// POST /api/access: extra_hosts (JSON or form), free text with one domain per line; an empty text removes them all.
+// GET/POST /api/display: the small display of the bridge. `board` is the board the owner says has a screen ("none" by default,
+// "tdongle" = LilyGO T-Dongle-S3); it is stored and applies at the next restart (`restart_needed`). `available` is true while the
+// display is running; then the screens (which, in which order) and the seconds per screen can be set, and apply at once.
+static void handleDisplay() {
+  if (web.method() == HTTP_POST) {
+    std::string body(web.arg("plain").c_str());
+    firenet::DisplayConfig c = g_dispCfg;
+    String board = g_dispBoard;
+    size_t k = body.find("\"board\"");
+    if (k != std::string::npos) {
+      size_t q1 = body.find('"', body.find(':', k) + 1), q2 = q1 == std::string::npos ? q1 : body.find('"', q1 + 1);
+      std::string b = q2 == std::string::npos ? std::string() : body.substr(q1 + 1, q2 - q1 - 1);
+      if (!firenet::DisplayConfig::validBoard(b)) { web.send(400, "application/json", "{\"ok\":false,\"error\":\"unknown board\"}"); return; }
+      board = b.c_str();
+    }
+    if (!c.apply(body)) {
+      web.send(400, "application/json", "{\"ok\":false,\"error\":\"unknown or repeated screen id, or seconds out of 2..30\"}"); return;
+    }
+    // Flash is written only for what changed: a write stalls the whole chip for a moment and wears the memory.
+    bool cfgChanged = c.toPrefs() != g_dispCfg.toPrefs(), boardChanged = board != g_dispBoard;
+    g_dispCfg = c; g_dispBoard = board;
+    if (cfgChanged || boardChanged) {
+      prefs.begin("firenet", false);
+      if (cfgChanged) prefs.putString("disp_cfg", g_dispCfg.toPrefs().c_str());
+      if (boardChanged) prefs.putString("disp_board", g_dispBoard);
+      prefs.end();
+    }
+    if (g_dispActive) updateDisplay();   // the screens follow at once
+  }
+  web.send(200, "application/json", g_dispCfg.json(g_dispActive, g_dispBoard.c_str(), g_dispBoard != g_dispBootBoard).c_str());
+}
+// GET/POST /api/wifi_power_saving -> the setting above; a change applies at once, without a restart.
+static void handleWifiPowerSaving() {
+  if (web.method() == HTTP_POST) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+    for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
+    for (const auto& p : kv) if (p.first == "enabled") {
+      g_wifiPowerSaving = (p.second == "true" || p.second == "1");
+      prefs.begin("firenet", false);
+      prefs.putBool("wifi_ps", g_wifiPowerSaving);
+      prefs.end();
+      applyWifiPowerSaving();
+    }
+  }
+  web.send(200, "application/json", String("{\"ok\":true,\"enabled\":") + (g_wifiPowerSaving ? "true" : "false") + "}");
+}
+
+static bool parseHcsr04Int(const std::string& text, int& value) {
+  char* end = nullptr;
+  long parsed = strtol(text.c_str(), &end, 10);
+  if (end == text.c_str() || *end != '\0' || parsed < 0 || parsed > 1000) return false;
+  value = (int)parsed;
+  return true;
+}
+
+static bool parseHcsr04Bool(const std::string& text, bool& value) {
+  if (text == "true" || text == "1" || text == "on") { value = true; return true; }
+  if (text == "false" || text == "0" || text == "off") { value = false; return true; }
+  return false;
+}
+
+// GET/POST /api/hcsr04: saved HC-SR04 configuration and its latest reading.
+static void handleHcsr04() {
+  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
+  if (web.method() == HTTP_POST) {
+    Hcsr04Config cfg;
+    portENTER_CRITICAL(&g_hcsr04Mux);
+    cfg = g_hcsr04Cfg;
+    portEXIT_CRITICAL(&g_hcsr04Mux);
+    std::vector<std::pair<std::string, std::string>> kv;
+    firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+    for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
+    for (const auto& p : kv) {
+      String value = p.second.c_str(); value.trim();
+      const std::string text(value.c_str());
+      bool valid = true;
+      if (p.first == "enabled") valid = parseHcsr04Bool(text, cfg.enabled);
+      else if (p.first == "trigger_pin") valid = parseHcsr04Int(text, cfg.triggerPin) && cfg.triggerPin <= 48;
+      else if (p.first == "echo_pin") valid = parseHcsr04Int(text, cfg.echoPin) && cfg.echoPin <= 48;
+      else if (p.first == "min_height_cm") valid = parseHcsr04Int(text, cfg.minHeightCm);
+      else if (p.first == "max_height_cm") valid = parseHcsr04Int(text, cfg.maxHeightCm);
+      else if (p.first == "alert_height_cm") valid = parseHcsr04Int(text, cfg.alertHeightCm);
+      else if (p.first == "full_distance_cm") valid = parseHcsr04Int(text, cfg.fullDistanceCm);
+      if (!valid) {
+        web.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid parameter value\"}");
+        return;
+      }
+    }
+    if (cfg.enabled && !g_hcsr04TaskStarted) {
+      web.send(503, "application/json", "{\"ok\":false,\"error\":\"measurement task unavailable\"}");
+      return;
+    }
+    if (cfg.enabled && !hcsr04PinsAvailable(cfg)) {
+      web.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid or conflicting GPIO; use distinct, available ESP32-S3 pins\"}");
+      return;
+    }
+    if (cfg.minHeightCm >= cfg.maxHeightCm || cfg.maxHeightCm > 400 ||
+        cfg.fullDistanceCm >= cfg.maxHeightCm ||
+        cfg.alertHeightCm < cfg.minHeightCm || cfg.alertHeightCm > cfg.maxHeightCm) {
+      web.send(400, "application/json", "{\"ok\":false,\"error\":\"heights must satisfy min <= alert <= max <= 400 cm and full distance < max\"}");
+      return;
+    }
+
+    char serialized[48];
+    if (!firenet::hcsr04SerializeConfig(cfg, serialized, sizeof(serialized))) {
+      web.send(500, "application/json", "{\"ok\":false,\"error\":\"configuration could not be serialized\"}");
+      return;
+    }
+    prefs.begin("firenet", false);
+    const bool saved = prefs.getString("hcsr_cfg", "") == serialized || prefs.putString("hcsr_cfg", serialized) != 0;
+    prefs.end();
+    if (!saved) {
+      web.send(500, "application/json", "{\"ok\":false,\"error\":\"configuration could not be saved\"}");
+      return;
+    }
+    applyHcsr04Config(cfg);
+  }
+
+  Hcsr04Config cfg;
+  Hcsr04Reading reading;
+  portENTER_CRITICAL(&g_hcsr04Mux);
+  cfg = g_hcsr04Cfg;
+  reading = g_hcsr04Reading;
+  portEXIT_CRITICAL(&g_hcsr04Mux);
+  String json = String("{\"ok\":true,\"task_ready\":") + (g_hcsr04TaskStarted ? "true" : "false")
+    + ",\"enabled\":" + (cfg.enabled ? "true" : "false")
+    + ",\"trigger_pin\":" + cfg.triggerPin + ",\"echo_pin\":" + cfg.echoPin
+    + ",\"min_height_cm\":" + cfg.minHeightCm + ",\"max_height_cm\":" + cfg.maxHeightCm
+    + ",\"alert_height_cm\":" + cfg.alertHeightCm + ",\"full_distance_cm\":" + cfg.fullDistanceCm
+    + ",\"valid\":" + (reading.valid ? "true" : "false")
+    + ",\"distance_cm\":" + (reading.valid ? String(reading.distanceCm, 1) : String("null"))
+    + ",\"height_cm\":" + (reading.valid ? String(reading.heightCm, 1) : String("null"))
+    + ",\"fill_percent\":" + (reading.valid ? String(reading.fillPercent) : String("null"))
+    + ",\"alert\":" + (reading.alert ? "true" : "false") + "}";
+  web.send(200, "application/json", json);
+}
+
+static void handleAccess() {
+  if (web.method() == HTTP_POST) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+    for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
+    for (const auto& p : kv) if (p.first == "extra_hosts") {
+      String text = p.second.c_str();
+      text.replace("\\n", "\n"); text.replace("\\r", "");          // JSON carries the line breaks as "\n"
+      auto hosts = firenet::webguard::parseExtraHosts(text.c_str());
+      prefs.begin("firenet", false);
+      prefs.putString("web_hosts", firenet::webguard::joinExtraHosts(hosts).c_str());
+      prefs.end();
+      g_extraHosts = hosts;
+    }
+  }
+  String j = "{\"ok\":true,\"extra_hosts\":[";
+  for (size_t i = 0; i < g_extraHosts.size(); i++) j += String(i ? "," : "") + "\"" + g_extraHosts[i].c_str() + "\"";
+  j += "],\"max_extra_hosts\":" + String((unsigned)firenet::webguard::MAX_EXTRA_HOSTS);
+  j += ",\"host\":\"" + jsonEscape(String(firenet::webguard::hostName(web.hostHeader().c_str()).c_str())) + "\"}";
+  web.send(200, "application/json", j);
+}
+
+// Applies commanded name/value pairs (any name accepted by firenet_api.h) to the stove; shared by the REST API and
+// MQTT. The base settings it ends up sending are returned for the answer.
+static AppliedControls applyControlPairs(const std::vector<std::pair<std::string, std::string>>& pairs) {
+  const auto& m = g_link->model();
+  if (m.v0_linked && g_v0) {
+    // Stove on firmware 2.25 (numeric link): start (only when the stove is off and without error), stop, mode, manual power, the set points, the frost protection and the thermostat power level are written, each one
+    // alone and read back by the link (firenet_link_v0.h). A start is refused. Whatever else was commanded is ignored.
+    const auto cmd = firenet::parseControlCommands(pairs);
+    bool queued = false;
+    auto put = [&](int code, long value, const char* name) {
+      if (g_v0->requestWrite(code, value)) { queued = true; DBG.printf("[v0] write queued: %s -> %03d=%ld\n", name, code, value); }
+      else DBG.printf("[v0] write refused: %s = %ld\n", name, value);
+    };
+    for (const auto& kv : cmd) {
+      if (kv.first == "onOff") {
+        if (kv.second == 0) put(23, 0, "onOff");
+        else if (firenet::v0::startAllowed(sensorValue(m, "errMask32", 1), sensorValue(m, "mainState", 0), sensorValue(m, "subState", 99),
+                                           controlValue(m, "onOff", 1))) put(23, 1, "onOff");
+        else DBG.println("[v0] start refused: the stove has an error, is not off or waiting, or is already on");
+      }
+      else if (kv.first == "mode") put(24, kv.second, "mode");
+      else if (kv.first == "targetStage") put(25, kv.second, "targetStage");
+      else if (kv.first == "roomTarget") put(26, (kv.second + 5) / 10, "roomTarget");   // tenths of a degree -> whole degrees
+      else if (kv.first == "setBackTemp") put(81, (kv.second + 5) / 10, "setBackTemp");
+      else if (kv.first == "frostProtectionActive") put(88, kv.second, "frostProtectionActive");
+      else if (kv.first == "frostProtectionTemp") put(89, (kv.second + 5) / 10, "frostProtectionTemp");
+      else if (kv.first == "roomSensorPower") put(92, kv.second, "roomSensorPower");
+      else if (kv.first == "heatingTimesActive") put(80, kv.second != 0 ? 1 : 0, "heatingTimesActive");
+      else if (kv.first.compare(0, 8, "heatTime") == 0 && kv.first.size() == 12) {
+        // heatTime<Day><slot>: the stove takes one range per day (first slot); the second slot can only stay empty.
+        static const char* const names[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        int day = -1;
+        for (int d = 0; d < 7; d++) if (kv.first.compare(8, 3, names[d]) == 0) day = d;
+        const char slot = kv.first[11];
+        long start = (kv.second / 10000 / 100) * 60 + (kv.second / 10000) % 100, end = (kv.second % 10000 / 100) * 60 + kv.second % 100;
+        if (day < 0 || (slot != '1' && slot != '2')) DBG.printf("[v0] ignored on firmware 2.25: %s\n", kv.first.c_str());
+        else if (slot == '2') { if (kv.second != 0) DBG.printf("[v0] refused: the stove on firmware 2.25 has one range per day (%s)\n", kv.first.c_str()); }
+        else if (kv.second < 0 || (kv.second / 10000) % 100 >= 60 || kv.second % 100 >= 60 || start > 1440 || end > 1440 || start > end) DBG.printf("[v0] refused: %s = %ld is not a range\n", kv.first.c_str(), kv.second);
+        else {
+          // Only what changes is written: the page sends all seven days, and the stove display takes a day to be switched off after a write.
+          if (m.v0_sched[2 * day] != start) put(65 + 2 * day, start, kv.first.c_str());
+          if (m.v0_sched[2 * day + 1] != end) put(66 + 2 * day, end, kv.first.c_str());
+        }
+      }
+      else DBG.printf("[v0] ignored on firmware 2.25: %s\n", kv.first.c_str());
+    }
+    return {controlValue(m, "onOff", 0), controlValue(m, "mode", 2), controlValue(m, "targetStage", 70), controlValue(m, "roomTarget", 200), queued};
+  }
+  // A command is the stove's current settings plus the commanded ones: nothing is sent before the stove has posted
+  // its settings under their names (a few seconds after the link comes up), see Model::controls_synced.
+  if (!m.version_ack || !m.controls_synced) return {0, 0, 0, 0, false};
+  const auto cmd = firenet::parseControlCommands(pairs);
+  auto has = [&](const char* c) { return cmd.find(c) != cmd.end(); };
+  auto get = [&](const char* c, long def) { auto it = cmd.find(c); return it != cmd.end() ? it->second : controlValue(m, c, def); };
+
+  // Read-modify-write: the base settings and MultiAir are always sent, the others only when commanded.
+  long finalOn = get("onOff", 0), finalMode = get("mode", 2), finalStage = get("targetStage", 70), finalRoom = get("roomTarget", 200);
+  long fan1On = get("convectionFan1Active", 0), fan2On = get("convectionFan2Active", 0);
+  long fan1Level = get("convectionFan1Level", 0), fan2Level = get("convectionFan2Level", 0);
+  if (fan1Level < 0) fan1Level = controlValue(m, "convectionFan1Level", 0);
+  if (fan2Level < 0) fan2Level = controlValue(m, "convectionFan2Level", 0);
+  long fan1Area = get("convectionFan1Area", 0), fan2Area = get("convectionFan2Area", 0);
+  if (fan1Area < -30 || fan1Area > 30) fan1Area = controlValue(m, "convectionFan1Area", 0);
+  if (fan2Area < -30 || fan2Area > 30) fan2Area = controlValue(m, "convectionFan2Area", 0);
+
+  std::vector<std::pair<std::string, long>> full = {
+    {"revision", (long)m.revision}, {"onOff", finalOn}, {"mode", finalMode}, {"targetStage", finalStage}, {"roomTarget", finalRoom},
+    {"convectionFan1Active", fan1On}, {"convectionFan1Level", fan1Level}, {"convectionFan1Area", fan1Area},
+    {"convectionFan2Active", fan2On}, {"convectionFan2Level", fan2Level}, {"convectionFan2Area", fan2Area},
+  };
+  for (const char* c : {"heatingTimesActive", "setBackTemp", "frostProtectionActive", "frostProtectionTemp", "ecoMode", "roomSensorPower"}) {
+    if (has(c) && cmd.at(c) >= 0) full.push_back({c, cmd.at(c)});
+  }
+  if (has("bakeTarget") && cmd.at("bakeTarget") >= 0) {
+    long b = cmd.at("bakeTarget"); full.push_back({"bakeTarget", b < 130 ? 130 : (b > 340 ? 340 : b)});
+  }
+  if (has("roomTempOffset")) {
+    long o = cmd.at("roomTempOffset"); full.push_back({"roomTempOffset", o < -40 ? -40 : (o > 40 ? 40 : o)});
+  }
+  for (int i = 7; i <= 20; i++) {
+    std::string k = firenet::ctrlName(i);
+    auto it = cmd.find(k);
+    if (it != cmd.end() && it->second >= 0) full.push_back({k, it->second});
+  }
+
+  g_link->applyControls(full);
+  lastPoll = millis();
+  return {finalOn, finalMode, finalStage, finalRoom, true};
+}
+
+// GET /api/controls & POST /api/controls (V2 JSON + legacy compat)
+static void handleApiControls() {
+  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
+  const auto& m = g_link->model();
+
+  if (web.method() == HTTP_GET) {
+    long curOn = controlValue(m, "onOff", 0), curMode = controlValue(m, "mode", 2);
+    long curStage = controlValue(m, "targetStage", 70), curRoom = controlValue(m, "roomTarget", 200);
+    long htActive = controlValue(m, "heatingTimesActive", 0), sbTemp = controlValue(m, "setBackTemp", 160);
+    long frostActive = controlValue(m, "frostProtectionActive", 0);
+    long frostTemp = controlValue(m, "frostProtectionTemp", 50);  if (frostTemp <= 0) frostTemp = 50;
+    long bakeTarget = controlValue(m, "bakeTarget", 180);         if (bakeTarget <= 0) bakeTarget = 180;
+    long tempOffset = controlValue(m, "roomTempOffset", 0), eco = controlValue(m, "ecoMode", 0);
+    const char* modeName = (curMode == 0) ? "manual" : ((curMode == 1) ? "auto" : "comfort");
+    // Thermostat power level, 1 to 4: null until the stove has posted it (firmware 2.25, 2.28, 2.29).
+    long roomPower = controlValue(m, "roomSensorPower", -1);
+    char roomPowerS[8] = "null";
+    if (roomPower >= 1 && roomPower <= 4) snprintf(roomPowerS, sizeof roomPowerS, "%ld", roomPower);
+    char buf[1024];
+    snprintf(buf, sizeof(buf),
+      "{\"on\":%s,\"mode\":\"%s\",\"mode_code\":%ld,\"target_temperature\":%.1f,\"power_percent\":%ld,"
+      "\"onOff\":%ld,\"operatingMode\":%ld,\"heatingPower\":%ld,\"tempRoomTarget\":%ld,"
+      "\"heatingTimesActive\":%ld,\"heating_times_active\":%s,\"setBackTemp\":%ld,\"setback_temperature\":%.1f,"
+      "\"convectionFan1Active\":%ld,\"convectionFan1Level\":%ld,\"convectionFan1Area\":%ld,"
+      "\"convectionFan2Active\":%ld,\"convectionFan2Level\":%ld,\"convectionFan2Area\":%ld,"
+      "\"frostProtectionActive\":%ld,\"frost_protection_active\":%s,\"frostProtectionTemp\":%ld,\"frost_protection_temperature\":%.1f,"
+      "\"bakeTarget\":%ld,\"bake_target_temperature\":%ld,\"roomTempOffset\":%ld,\"room_temperature_offset\":%.1f,"
+      "\"ecoMode\":%ld,\"eco_mode\":%s,\"roomSensorPower\":%s,\"thermostat_power_level\":%s}",
+      curOn == 1 ? "true" : "false", modeName, curMode, curRoom / 10.0f, curStage,
+      curOn, curMode, curStage, curRoom,
+      htActive, htActive == 1 ? "true" : "false", sbTemp, sbTemp / 10.0f,
+      controlValue(m, "convectionFan1Active", 0), controlValue(m, "convectionFan1Level", 0), controlValue(m, "convectionFan1Area", 0),
+      controlValue(m, "convectionFan2Active", 0), controlValue(m, "convectionFan2Level", 0), controlValue(m, "convectionFan2Area", 0),
+      frostActive, frostActive == 1 ? "true" : "false", frostTemp, frostTemp / 10.0f,
+      bakeTarget, bakeTarget, tempOffset, tempOffset / 10.0f,
+      eco, eco ? "true" : "false", roomPowerS, roomPowerS);
+    web.send(200, "application/json", buf);
+    return;
+  }
+
+  // Commands only on POST and PUT. Any other method is refused: a browser sends HEAD, for one, without saying
+  // which page asks, so it would get past the check on the page of origin (issue #77).
+  if (web.method() != HTTP_POST && web.method() != HTTP_PUT) {
+    web.sendHeader("Allow", "GET, POST, PUT");
+    web.send(405, "application/json", "{\"ok\":false,\"error\":\"method_not_allowed\"}");
+    return;
+  }
+
+  // POST / PUT: every accepted form (JSON body, "k=v;" text, form or query arguments, name/value pair) is reduced to
+  // name/value pairs and parsed by the same table (firenet_api.h). Later forms override earlier ones.
+  std::string body = (web.hasArg("plain") ? web.arg("plain") : (web.hasArg("cmd") ? web.arg("cmd") : String())).c_str();
+  std::vector<std::pair<std::string, std::string>> pairs;
+  if (body.find('{') != std::string::npos) firenet::jsonPairs(body, pairs); else firenet::textPairs(body, pairs);
+  for (int i = 0; i < web.args(); i++) {
+    String n = web.argName(i);
+    if (n == "plain" || n == "cmd" || n == "name" || n == "value") continue;
+    pairs.push_back({n.c_str(), web.arg(i).c_str()});
+  }
+  if (web.hasArg("name") && web.hasArg("value")) pairs.push_back({web.arg("name").c_str(), web.arg("value").c_str()});
+  const AppliedControls r = applyControlPairs(pairs);
+  if (!r.sent && m.v0_linked) {
+    web.send(422, "application/json", "{\"ok\":false,\"error\":\"not_accepted\",\"message\":\"Nothing was sent. For a stove on firmware 2.25 the bridge accepts only start (when the stove is off and without error) and stop, mode, power (30 to 100 in steps of 5), target and reduced temperature, frost protection and thermostat power level.\"}");
+    return;
+  }
+  if (!r.sent) {
+    web.sendHeader("Retry-After", "5");
+    web.send(503, "application/json", "{\"ok\":false,\"error\":\"stove_not_ready\",\"message\":\"The stove is not linked, or has not sent its settings yet. Nothing was sent; try again in a few seconds.\"}");
+    return;
+  }
+  long finalOn = r.on, finalMode = r.mode, finalStage = r.stage, finalRoom = r.room;
+
+  const char* modeName = (finalMode == 0) ? "manual" : ((finalMode == 1) ? "auto" : "comfort");
+  char resBuf[256];
+  snprintf(resBuf, sizeof(resBuf),
+    "{\"ok\":true,\"on\":%s,\"mode\":\"%s\",\"mode_code\":%ld,\"target_temperature\":%.1f,\"power_percent\":%ld}",
+    finalOn == 1 ? "true" : "false", modeName, finalMode, finalRoom / 10.0f, finalStage);
+  web.send(200, "application/json", resBuf);
+}
+
+// ------------------------------------------------------------------------ MQTT
+// Optional, off by default (issue #52). Topics, under a configurable base ("openfirenet"):
+//   <base>/availability        online / offline (retained, last will)
+//   <base>/state               JSON: the "device", "stove", "sensors", "controls" and "schedule" objects of /api/state (retained)
+//   <base>/<section>/<name>    the same values, one per topic (retained), e.g. <base>/sensors/room_temperature, <base>/schedule/heatTimeMon1
+//   <base>/set                 command: JSON or "k=v;" text, as POST /api/controls
+//   <base>/set/<name>          command: one value, e.g. <base>/set/target_temperature 21
+// The client is esp-mqtt. It runs in its own task (connection, reconnection every 10 s, keep-alive), so a broker
+// that is down or slow never holds the main loop, which also runs the stove link. The two sides meet in two places:
+// outgoing messages are put in g_mqttOutbox and sent by a small publisher task, and incoming commands are put in
+// g_mqttInbox by the client's task and applied by the main loop.
+// (esp_mqtt_client_enqueue() is not used: the client sends about one queued message per second and drops those
+// older than 30 s, which lost most of a full refresh on a real stove. esp_mqtt_client_publish() sends at once but
+// may wait on a stalled broker, hence the separate task.)
+static esp_mqtt_client_handle_t g_mqttClient = nullptr;
+static volatile bool g_mqttFresh = false;     // a session just opened: everything is published again
+static volatile int g_mqttError = 0;          // 0 none, -1 broker unreachable, -3 connection lost, > 0 refusal code
+static bool g_mqttReload = false;             // settings changed: restart the client with the new ones
+static std::string g_mqttBase;                // base topic of the running client
+static std::string g_mqttCa;                  // authority certificate of the running client (TLS)
+static volatile int g_mqttTlsError = 0;       // last error code of the TLS layer (mbedTLS), 0 when none
+static std::mutex g_mqttMx;
+static std::deque<MqttCommand> g_mqttInbox;
+static std::deque<std::pair<std::string, std::string>> g_mqttOutbox;   // topic, payload (all retained, QoS 0)
+// The queue is limited in bytes: a full refresh (about 50 values and 25 discovery messages, 30 kB in all) used to
+// be queued at once, which left a DOMO with less than 2 kB of free memory right after a TLS connection.
+static const size_t MQTT_OUTBOX_MAX_BYTES = 3072;
+static size_t g_mqttOutboxBytes = 0;
+// Queues a message (g_mqttMx held by the caller). An empty queue takes any message, however long.
+static bool mqttOutboxPush(std::string topic, std::string payload) {
+  size_t n = topic.size() + payload.size();
+  if (!g_mqttOutbox.empty() && g_mqttOutboxBytes + n > MQTT_OUTBOX_MAX_BYTES) return false;
+  g_mqttOutboxBytes += n;
+  g_mqttOutbox.push_back({std::move(topic), std::move(payload)});
+  return true;
+}
+static std::mutex g_mqttClientMx;             // held while publishing, and while the client is stopped and destroyed
+static TaskHandle_t g_mqttPublisher = nullptr;
+static firenet::mqtt::SentValues g_mqttSent;   // hashes of the last value published per topic
+static uint64_t g_mqttLastStateHash = 0;
+static size_t g_mqttStateSize = 4096;   // size of the last state JSON, to reserve the next one
+static bool g_mqttHaveState = false;   // g_mqttLastStateHash is valid
+static uint32_t g_mqttLastStateMs = 0;
+// Home Assistant discovery (optional): the configuration messages are sent a few at a time after each connection,
+// and again when the stove model becomes known. g_mqttDiscRemove sends the empty messages that delete the entities,
+// once, after discovery was switched off.
+static size_t g_mqttDiscNext = SIZE_MAX;      // next entity to announce; SIZE_MAX = nothing to send
+static bool g_mqttDiscRemove = false;
+static String g_mqttDiscMake = "RIKA";
+static String g_mqttDiscModel;                // model name the entities were announced with
+
+// Runs in the client's task: no access to the stove link from here.
+static void mqttEvent(void*, esp_event_base_t, int32_t id, void* data) {
+  static std::string rxTopic, rxData;
+  static bool rxRetained = false;
+  auto* e = (esp_mqtt_event_handle_t)data;
+  if (e->client != g_mqttClient) return;                     // a client being stopped (settings changed)
+  switch ((esp_mqtt_event_id_t)id) {
+    case MQTT_EVENT_CONNECTED:
+      esp_mqtt_client_publish(e->client, (g_mqttBase + "/availability").c_str(), "online", 0, 1, 1);
+      esp_mqtt_client_subscribe(e->client, (g_mqttBase + "/set").c_str(), 1);
+      esp_mqtt_client_subscribe(e->client, (g_mqttBase + "/set/#").c_str(), 1);
+      g_mqttError = 0; g_mqttTlsError = 0; g_mqttFresh = true; g_mqttConnected = true;
+      break;
+    case MQTT_EVENT_DISCONNECTED:
+      if (g_mqttConnected) { g_mqttError = -3; g_mqttDisconnects++; }
+      g_mqttConnected = false;
+      break;
+    case MQTT_EVENT_ERROR:
+      // The code of mbedTLS, as a positive number (it is reported so on a DOMO: 0x3000, 0x7280).
+      g_mqttTlsError = e->error_handle ? abs(e->error_handle->esp_tls_stack_err) : 0;
+      if (e->error_handle && e->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
+        g_mqttError = (int)e->error_handle->connect_return_code;
+      } else if (g_mqttCfg.tls && e->error_handle &&
+                 (e->error_handle->esp_tls_cert_verify_flags != 0 || g_mqttTlsError == 0x2700 || g_mqttTlsError == 0x3000)) {
+        // Certificate verification failed (0x2700), or refused by the check against the public authorities
+        // (0x3000, measured on a DOMO with a broker signed by an authority of its own and none given).
+        g_mqttError = -5;
+      } else if (g_mqttCfg.tls && g_mqttTlsError != 0) {
+        g_mqttError = -6;                                        // the TLS dialogue failed for another reason (0x7280: plain port)
+      } else {
+        g_mqttError = -1;
+      }
+      break;
+    case MQTT_EVENT_DATA: {
+      // A message larger than the client's buffer arrives in several events; the topic comes with the first one.
+      if (e->current_data_offset == 0) { rxTopic.assign(e->topic, e->topic_len); rxData.clear(); rxRetained = e->retain; }
+      if (e->total_data_len > 1024) break;                       // no command is that long
+      rxData.append(e->data, e->data_len);
+      if ((int)rxData.size() < e->total_data_len) break;
+      // A retained command would be replayed at every reconnection (e.g. switch the stove on again): ignored.
+      if (rxRetained) break;
+      std::lock_guard<std::mutex> lk(g_mqttMx);
+      if (g_mqttInbox.size() < 8) g_mqttInbox.push_back({rxTopic, rxData});
+      break;
+    }
+    default: break;
+  }
+}
+
+// Publisher task: sends what the main loop queued. A message that cannot be sent empties the queue and asks for a
+// full refresh, so the "last value published" table never claims something that did not go out.
+static void mqttPublisherTask(void*) {
+  for (;;) {
+    std::pair<std::string, std::string> msg;
+    bool have = false;
+    {
+      std::lock_guard<std::mutex> lk(g_mqttMx);
+      if (!g_mqttOutbox.empty()) {
+        msg = std::move(g_mqttOutbox.front()); g_mqttOutbox.pop_front(); have = true;
+        g_mqttOutboxBytes -= msg.first.size() + msg.second.size();
+      }
+    }
+    if (!have) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+    bool sent = false;
+    {
+      std::lock_guard<std::mutex> lk(g_mqttClientMx);
+      if (g_mqttClient && g_mqttConnected)
+        sent = esp_mqtt_client_publish(g_mqttClient, msg.first.c_str(), msg.second.data(), (int)msg.second.size(), 0, 1) >= 0;
+    }
+    if (!sent) {
+      std::lock_guard<std::mutex> lk(g_mqttMx);
+      g_mqttOutbox.clear(); g_mqttOutboxBytes = 0;
+      g_mqttFresh = true;
+    }
+  }
+}
+
+static void mqttApply(const MqttCommand& c) {
+  std::string name;
+  if (!firenet::mqtt::commandTopic(g_mqttBase, c.topic, name)) return;
+  std::vector<std::pair<std::string, std::string>> pairs;
+  if (!name.empty()) pairs.push_back({name, c.payload});
+  else if (c.payload.find('{') != std::string::npos) firenet::jsonPairs(c.payload, pairs);
+  else firenet::textPairs(c.payload, pairs);
+  if (firenet::parseControlCommands(pairs).empty()) {
+    DBG.printf("[mqtt] nothing to apply in %s\n", c.topic.c_str());
+    return;
+  }
+  if (!applyControlPairs(pairs).sent) {
+    DBG.println("[mqtt] command ignored: the stove is not linked or has not sent its settings yet");
+    return;
+  }
+  DBG.printf("[mqtt] command applied from %s\n", c.topic.c_str());
+}
+
+static void mqttLoadSettings() {
+  prefs.begin("firenet", true);
+  g_mqttCfg.enabled = prefs.getBool("mq_on", false);
+  g_mqttCfg.host = prefs.getString("mq_host", "");
+  g_mqttCfg.port = prefs.getUShort("mq_port", 1883);
+  g_mqttCfg.user = prefs.getString("mq_user", "");
+  g_mqttCfg.pass = prefs.getString("mq_pass", "");
+  g_mqttCfg.base = prefs.getString("mq_base", "openfirenet");
+  g_mqttCfg.discovery = prefs.getBool("mq_disc", false);
+  g_mqttCfg.tls = prefs.getBool("mq_tls", false);
+  g_mqttCfg.ca = prefs.getString("mq_ca", "");
+  prefs.end();
+  if (g_mqttCfg.base.isEmpty()) g_mqttCfg.base = "openfirenet";
+}
+
+static void mqttStart() {
+  uint8_t mac[6] = {}; esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  char id[32]; snprintf(id, sizeof id, "open-firenet-%02x%02x%02x", mac[3], mac[4], mac[5]);
+  g_mqttBase = g_mqttCfg.base.c_str();
+  const std::string will = g_mqttBase + "/availability";
+  esp_mqtt_client_config_t c = {};                           // every string is copied by esp_mqtt_client_init()
+  c.broker.address.hostname = g_mqttCfg.host.c_str();
+  c.broker.address.port = g_mqttCfg.port;
+  c.broker.address.transport = MQTT_TRANSPORT_OVER_TCP;
+  if (g_mqttCfg.tls) {
+    c.broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
+    if (g_mqttCfg.ca.isEmpty()) {
+      // No certificate given: the broker must present one signed by a public authority, for the name it is
+      // reached by (a hosted broker, or a home broker with a Let's Encrypt certificate).
+      c.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+    } else {
+      // A home broker with its own authority: its certificate must be signed by the one given here. The name is
+      // not checked, as such a broker is usually reached by its IP address, which its certificate does not carry.
+      g_mqttCa = g_mqttCfg.ca.c_str();                       // kept alive: the client does not copy it
+      c.broker.verification.certificate = g_mqttCa.c_str();
+      c.broker.verification.skip_cert_common_name_check = true;
+    }
+    c.task.stack_size = 8192;                                // the TLS handshake runs in the client's task
+  }
+  c.credentials.client_id = id;
+  if (!g_mqttCfg.user.isEmpty()) {
+    c.credentials.username = g_mqttCfg.user.c_str();
+    if (!g_mqttCfg.pass.isEmpty()) c.credentials.authentication.password = g_mqttCfg.pass.c_str();
+  }
+  c.session.last_will.topic = will.c_str();
+  c.session.last_will.msg = "offline";
+  c.session.last_will.qos = 1;
+  c.session.last_will.retain = 1;
+  c.session.keepalive = 30;
+  // A TLS connection attempt takes about 30 kB of memory for a few seconds (free memory seen as low as 12 kB on a
+  // DOMO while a refused broker was retried every 10 s): the attempts are spaced out.
+  c.network.reconnect_timeout_ms = g_mqttCfg.tls ? 30000 : 10000;
+  c.network.timeout_ms = g_mqttCfg.tls ? 6000 : 3000;       // a TLS handshake takes a few seconds on this chip
+  c.buffer.size = 1024;                                      // longer messages are sent in several parts
+  g_mqttError = 0; g_mqttConnected = false;
+  g_mqttClient = esp_mqtt_client_init(&c);
+  if (!g_mqttClient) { DBG.println("[mqtt] client init failed"); return; }
+  esp_mqtt_client_register_event(g_mqttClient, MQTT_EVENT_ANY, mqttEvent, nullptr);
+  esp_mqtt_client_start(g_mqttClient);
+  if (!g_mqttPublisher) xTaskCreate(mqttPublisherTask, "mqtt-publish", 4096, nullptr, 1, &g_mqttPublisher);
+  DBG.printf("[mqtt] client started, broker %s:%u\n", g_mqttCfg.host.c_str(), (unsigned)g_mqttCfg.port);
+}
+
+// Stops and frees a client in a task of its own: stopping waits for the client's task to end, which takes up to the
+// network timeout when a connection attempt is in progress (6 s with TLS). Done in the main loop, that froze the
+// web page and the dialogue with the stove for as long.
+static volatile bool g_mqttStopping = false;
+static void mqttStopTask(void* arg) {
+  esp_mqtt_client_handle_t old = (esp_mqtt_client_handle_t)arg;
+  esp_mqtt_client_stop(old);
+  esp_mqtt_client_destroy(old);
+  g_mqttStopping = false;                                    // a new client may start: the memory is back
+  vTaskDelete(nullptr);
+}
+
+// Only called when the settings change.
+static void mqttStop() {
+  if (!g_mqttClient) return;
+  esp_mqtt_client_handle_t old;
+  {
+    std::lock_guard<std::mutex> lk(g_mqttClientMx);
+    if (g_mqttConnected) esp_mqtt_client_publish(g_mqttClient, (g_mqttBase + "/availability").c_str(), "offline", 0, 1, 1);
+    old = g_mqttClient;
+    g_mqttClient = nullptr; g_mqttConnected = false;
+    g_mqttError = 0; g_mqttTlsError = 0;                     // the status of the previous settings no longer applies
+  }
+  {
+    std::lock_guard<std::mutex> lk(g_mqttMx);
+    g_mqttInbox.clear(); g_mqttOutbox.clear(); g_mqttOutboxBytes = 0;
+  }
+  g_mqttStopping = true;
+  if (xTaskCreate(mqttStopTask, "mqtt-stop", 4096, old, 1, nullptr) != pdPASS) {
+    esp_mqtt_client_stop(old); esp_mqtt_client_destroy(old); g_mqttStopping = false;   // no task: do it here
+  }
+}
+
+static const char* mqttStatus() {
+  if (!g_mqttCfg.enabled || g_mqttCfg.host.isEmpty()) return "disabled";
+  if (g_mqttConnected) return "connected";
+  if (!firenet::networkConnected()) return "waiting for network";
+  switch (g_mqttError) {
+    case 0: return "connecting";
+    case -1: return "broker unreachable";
+    case -3: return "connection lost";
+    case -5: return "certificate not trusted";
+    case -6: return "secure connection failed";
+    case 4: case 5: return "refused: wrong user or password";
+    default: return "refused by the broker";
+  }
+}
+
+static bool mqttQueue(const std::string& leaf, const char* data, size_t len) {
+  std::lock_guard<std::mutex> lk(g_mqttMx);
+  return mqttOutboxPush(g_mqttBase + "/" + leaf, std::string(data, len));   // false: tried again at the next pass
+}
+
+// Queues up to four discovery messages per call (see g_mqttDiscNext).
+static void mqttDiscoveryStep() {
+  if (g_mqttDiscNext == SIZE_MAX) return;
+  uint8_t mac[6] = {}; esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  char id[32]; snprintf(id, sizeof id, "openfirenet_%02x%02x%02x", mac[3], mac[4], mac[5]);
+  firenet::mqtt::DiscoveryDevice dev;
+  dev.id = id;
+  dev.base = g_mqttBase;
+  dev.model = g_mqttDiscModel.c_str();
+  dev.make = g_mqttDiscMake.c_str();
+  dev.version = OPENFIRENET_VERSION;
+  dev.url = std::string("http://") + firenet::networkIP().toString().c_str();
+  std::string topic, payload;
+  for (int n = 0; n < 4; n++) {
+    if (!firenet::mqtt::discoveryEntity(g_mqttDiscNext, dev, g_mqttDiscRemove, topic, payload)) {
+      // After base entities, publish or remove discovery for registered extensions.
+      size_t extIdx = g_mqttDiscNext - firenet::mqtt::discoveryCount();
+      bool found = false;
+      size_t cursor = 0;
+      g_extMgr.forEachExtension([&](const firenet::Extension& ext, bool en) {
+        if (found) return;
+        const size_t vc = ext.valueCount();
+        if (extIdx < cursor + vc) {
+          // An extension that is not running gets its entities removed, so that a configuration retained by the broker
+          // (an extension switched off, or found faulty after a restart) does not stay behind.
+          const bool active = en && ext.isRunning() && ext.isHealthy();
+          found = true;
+          if (!firenet::mqtt::extensionDiscoveryEntity(ext.id(), ext.name(), ext.values()[extIdx - cursor], dev,
+                                                       g_mqttDiscRemove || !active, topic, payload)) {
+            g_mqttDiscNext++;   // an entity that cannot be announced is skipped, the others still are
+            topic.clear();
+          }
+        }
+        cursor += vc;
+      });
+      if (!found) {
+        g_mqttDiscNext = SIZE_MAX; g_mqttDiscRemove = false;
+        return;
+      }
+      if (topic.empty()) continue;
+    }
+    std::lock_guard<std::mutex> lk(g_mqttMx);
+    if (!mqttOutboxPush(topic, payload)) return;                   // tried again at the next pass
+    g_mqttDiscNext++;
+  }
+}
+
+// Returns false when the outbox was full: the caller tries again at the next pass.
+static bool mqttPublishExtensionDiscovery(const firenet::Extension& ext, bool remove) {
+  uint8_t mac[6] = {}; esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  char id[32]; snprintf(id, sizeof id, "openfirenet_%02x%02x%02x", mac[3], mac[4], mac[5]);
+  firenet::mqtt::DiscoveryDevice dev;
+  dev.id = id;
+  dev.base = g_mqttBase;
+  dev.model = g_mqttDiscModel.c_str();
+  dev.make = g_mqttDiscMake.c_str();
+  dev.version = OPENFIRENET_VERSION;
+  dev.url = std::string("http://") + firenet::networkIP().toString().c_str();
+  std::string topic, payload;
+  const size_t vc = ext.valueCount();
+  const auto* vals = ext.values();
+  for (size_t i = 0; i < vc; i++) {
+    if (firenet::mqtt::extensionDiscoveryEntity(ext.id(), ext.name(), vals[i], dev, remove, topic, payload)) {
+      std::lock_guard<std::mutex> lk(g_mqttMx);
+      if (!mqttOutboxPush(topic, payload)) return false;
+    }
+  }
+  return true;
+}
+
+// Queues what changed: the JSON state at most every 5 s (and at least every 60 s), then up to 25 single values per
+// call, so a full refresh is spread over a few seconds.
+static void mqttPublish() {
+  const auto& m = g_link->model();
+  bool linked = (m.version_ack && !m.sensors_pos.empty()) || m.v0_linked;
+  if (g_mqttCfg.discovery) {
+    // Announce again once the stove has told its model, so that the device shows it.
+    long modelId = sensorValue(m, "model", -1);
+    String model = (linked && modelId >= 0) ? String(getStoveModelName(modelId, sensorValue(m, "fabNumber", 1))) : String();
+    String make = getStoveBrand(sensorValue(m, "fabNumber", 1));
+    if ((model != g_mqttDiscModel || make != g_mqttDiscMake) && !g_mqttDiscRemove) { g_mqttDiscModel = model; g_mqttDiscMake = make; g_mqttDiscNext = 0; }
+
+    static std::map<std::string, bool> s_lastExtAvail;
+    g_extMgr.forEachExtension([&](const firenet::Extension& ext, bool en) {
+      bool avail = en && ext.isRunning() && ext.isHealthy();
+      auto it = s_lastExtAvail.find(ext.id());
+      bool prev = (it != s_lastExtAvail.end()) ? it->second : false;
+      if (avail != prev && mqttPublishExtensionDiscovery(ext, !avail)) s_lastExtAvail[ext.id()] = avail;
+    });
+  }
+  mqttDiscoveryStep();
+  char dev[160];
+  snprintf(dev, sizeof dev, "{\"device\":{\"version\":\"" OPENFIRENET_VERSION "\",\"connected\":%s,\"ip\":\"%s\"}",
+           linked ? "true" : "false", firenet::networkIP().toString().c_str());
+  // Before the stove is linked its values are not known: only the "device" object is published.
+  // Built in place in a reserved buffer: concatenating the parts would copy the whole state several times.
+  String state;
+  state.reserve(g_mqttStateSize);
+  state += dev; state += ","; state += jsonHealth(true);
+  if (linked) { state += ","; state += jsonStoveSections(); state += ","; state += jsonScheduleSection(); }
+  // After the stove sections: its texts (extension status) come from outside, so a mistake in them cannot shift the
+  // walk over the stove's values below.
+  state += ","; state += g_extMgr.jsonState().c_str();
+  state += "}";
+  if (state.length() > g_mqttStateSize) g_mqttStateSize = state.length() + 256;   // the next one fits at once
+  uint32_t now = millis();
+  uint64_t stateHash = 1469598103934665603ULL;
+  for (size_t i = 0; i < state.length(); i++) { stateHash ^= (uint8_t)state[i]; stateHash *= 1099511628211ULL; }
+  bool changed = !g_mqttHaveState || stateHash != g_mqttLastStateHash;
+  if ((changed && (!g_mqttHaveState || now - g_mqttLastStateMs >= 5000)) || now - g_mqttLastStateMs >= 60000) {
+    if (!mqttQueue("state", state.c_str(), state.length())) return;
+    g_mqttLastStateHash = stateHash; g_mqttHaveState = true; g_mqttLastStateMs = now;
+  }
+  // The values are walked in the state itself: no copy of the state, no list of pairs. A topic is only built for a
+  // value that changed.
+  int budget = 25;
+  std::string topic;
+  if (g_mqttSent.size() == 0) g_mqttSent.reserve(256);   // one block for all the topics
+  firenet::mqtt::forEachValue(std::string_view(state.c_str(), state.length()),
+    [&](std::string_view section, std::string_view key, std::string_view val) {
+      uint64_t th = firenet::mqtt::SentValues::topicHash(section, key);
+      uint32_t vh = firenet::mqtt::SentValues::valueHash(val);
+      if (g_mqttSent.same(th, vh)) return true;
+      topic.assign(section); topic += '/'; topic.append(key);
+      if (!mqttQueue(topic, val.data(), val.size())) return false;
+      g_mqttSent.set(th, vh);
+      return --budget > 0;
+    });
+
+  // Publish generic extension values to <base>/ext/<id>/<value_key>
+  if (budget > 0) {
+    g_extMgr.forEachExtension([&](const firenet::Extension& ext, bool en) {
+      if (budget <= 0) return;
+      std::string extSec = std::string("ext/") + ext.id();
+      const size_t vc = ext.valueCount();
+      const auto* vals = ext.values();
+      for (size_t i = 0; i < vc && budget > 0; i++) {
+        const auto& v = vals[i];
+        std::string valStr;
+        if (!en || !ext.isRunning() || !ext.isHealthy() || !v.valid) {
+          valStr = "null";
+        } else if (v.is_binary) {
+          valStr = v.bool_val ? "true" : "false";
+        } else {
+          valStr = firenet::ExtensionManager::formatNumber(v.num_val);   // null when not finite
+        }
+        uint64_t th = firenet::mqtt::SentValues::topicHash(extSec, v.key);
+        uint32_t vh = firenet::mqtt::SentValues::valueHash(valStr);
+        if (g_mqttSent.same(th, vh)) continue;
+        topic = extSec + "/" + v.key;
+        if (!mqttQueue(topic, valStr.c_str(), valStr.size())) { budget = 0; break; }
+        g_mqttSent.set(th, vh);
+        budget--;
+      }
+    });
+  }
+}
+
+static void mqttLoop() {
+  if (g_mqttReload) {
+    g_mqttReload = false;
+    bool hadDiscovery = g_mqttCfg.discovery;
+    mqttStop();
+    mqttLoadSettings();
+    // Discovery switched off: the entities are deleted from Home Assistant at the next connection.
+    if (hadDiscovery && !g_mqttCfg.discovery) { g_mqttDiscRemove = true; g_mqttDiscNext = 0; }
+  }
+  if (!g_mqttClient) {
+    if (g_mqttStopping) return;                              // the previous client is still being freed
+    // Started once the LAN is up; from then on the client reconnects by itself.
+    if (g_mqttCfg.enabled && !g_mqttCfg.host.isEmpty() && firenet::networkConnected()) mqttStart();
+    return;
+  }
+  for (;;) {
+    MqttCommand c;
+    {
+      std::lock_guard<std::mutex> lk(g_mqttMx);
+      if (g_mqttInbox.empty()) break;
+      c = g_mqttInbox.front(); g_mqttInbox.pop_front();
+    }
+    mqttApply(c);
+  }
+  if (g_mqttFresh) {
+    g_mqttFresh = false; g_mqttSent.clear(); g_mqttHaveState = false; DBG.println("[mqtt] full refresh");
+    if (g_mqttCfg.discovery) { g_mqttDiscNext = 0; g_mqttDiscRemove = false; }
+    else if (!g_mqttDiscRemove) g_mqttDiscNext = SIZE_MAX;
+  }
+  static uint32_t lastPublish = 0;
+  if (g_mqttConnected && millis() - lastPublish >= 1000) {
+    lastPublish = millis();
+    // A failed allocation here must not abort the firmware: skip this pass, the next one is a second later.
+    try { mqttPublish(); } catch (const std::bad_alloc&) { DBG.println("[mqtt] out of memory, publish skipped"); }
+  }
+}
+
+static String jsonEscape(const String& in) {
+  return String(firenet::jsonText(std::string(in.c_str(), in.length())).c_str());
+}
+
+// GET /api/mqtt: settings (the password is never returned) and connection status.
+// POST /api/mqtt: enabled, host, port, user, password, base_topic, discovery, tls, ca_certificate (JSON or form). A field left out keeps its value.
+static void handleMqtt() {
+  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
+  if (web.method() == HTTP_POST) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+    for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
+    // The certificate is checked first: nothing is saved when it is refused.
+    bool hasCa = false; String pem;
+    for (const auto& p : kv) if (p.first == "ca_certificate") {
+      // JSON carries the line breaks of the PEM text as "\n"; an empty value erases the certificate.
+      hasCa = true; pem = p.second.c_str();
+      pem.replace("\\n", "\n"); pem.replace("\\r", ""); pem.replace("\r", ""); pem.trim();
+    }
+    if (hasCa && !pem.isEmpty() && !(pem.startsWith("-----BEGIN CERTIFICATE-----") && pem.endsWith("-----END CERTIFICATE-----") && pem.length() < 3800)) {
+      web.send(400, "application/json", "{\"ok\":false,\"error\":\"ca_certificate is not a PEM certificate (or is longer than 3800 characters)\"}");
+      return;
+    }
+    prefs.begin("firenet", false);
+    if (hasCa) prefs.putString("mq_ca", pem);
+    for (const auto& p : kv) {
+      String v = p.second.c_str(); v.trim();
+      if (p.first == "enabled") prefs.putBool("mq_on", v == "true" || v == "1" || v == "on");
+      else if (p.first == "host") prefs.putString("mq_host", v.substring(0, 95));
+      else if (p.first == "port") { long n = v.toInt(); prefs.putUShort("mq_port", (n > 0 && n < 65536) ? (uint16_t)n : 1883); }
+      else if (p.first == "user") prefs.putString("mq_user", v.substring(0, 64));
+      else if (p.first == "password") prefs.putString("mq_pass", String(p.second.c_str()).substring(0, 64));
+      else if (p.first == "discovery") prefs.putBool("mq_disc", v == "true" || v == "1" || v == "on");
+      else if (p.first == "tls") prefs.putBool("mq_tls", v == "true" || v == "1" || v == "on");
+      else if (p.first == "base_topic") {
+        while (v.endsWith("/")) v.remove(v.length() - 1);
+        if (v.indexOf('#') < 0 && v.indexOf('+') < 0) prefs.putString("mq_base", v.isEmpty() ? String("openfirenet") : v.substring(0, 64));
+      }
+    }
+    prefs.end();
+    g_mqttReload = true;
+  }
+  // Right after a POST the answer shows the saved settings; the status follows at the next GET.
+  MqttSettings c = g_mqttCfg;
+  if (g_mqttReload) {
+    prefs.begin("firenet", true);
+    c.enabled = prefs.getBool("mq_on", false); c.host = prefs.getString("mq_host", ""); c.port = prefs.getUShort("mq_port", 1883);
+    c.user = prefs.getString("mq_user", ""); c.pass = prefs.getString("mq_pass", ""); c.base = prefs.getString("mq_base", "openfirenet");
+    c.discovery = prefs.getBool("mq_disc", false);
+    c.tls = prefs.getBool("mq_tls", false); c.ca = prefs.getString("mq_ca", "");
+    prefs.end();
+  }
+  String j = "{\"enabled\":" + String(c.enabled ? "true" : "false") + ",\"host\":\"" + jsonEscape(c.host) + "\",\"port\":" + String(c.port)
+    + ",\"user\":\"" + jsonEscape(c.user) + "\",\"password_set\":" + String(c.pass.isEmpty() ? "false" : "true")
+    + ",\"base_topic\":\"" + jsonEscape(c.base) + "\",\"discovery\":" + String(c.discovery ? "true" : "false")
+    + ",\"tls\":" + String(c.tls ? "true" : "false") + ",\"ca_set\":" + String(c.ca.isEmpty() ? "false" : "true")
+    + ",\"tls_error\":" + String(g_mqttReload ? 0 : (int)g_mqttTlsError) + ",\"connected\":" + String(!g_mqttReload && g_mqttConnected ? "true" : "false")
+    + ",\"status\":\"" + String(g_mqttReload ? (c.enabled && !c.host.isEmpty() ? "connecting" : "disabled") : mqttStatus()) + "\"}";
+  web.send(200, "application/json", j);
+}
+
+// GET & POST /api/schedule
+static void handleApiSchedule() {
+  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
+  const auto& m = g_link->model();
+
+  if (web.method() == HTTP_GET) {
+    long htActive = 0, sbTemp = 160;
+    auto itH = m.controls.find("heatingTimesActive"); if (itH != m.controls.end()) htActive = itH->second;
+    else if (m.controls_pos.size() > 21) htActive = m.controls_pos[21];
+
+    auto itS = m.controls.find("setBackTemp"); if (itS != m.controls.end()) sbTemp = itS->second;
+    else if (m.controls_pos.size() > 22) sbTemp = m.controls_pos[22];
+
+    String json = "{\"ok\":true,\"active\":" + String(htActive == 1 ? "true" : "false") + ",";
+    json += "\"heatingTimesActive\":" + String(htActive) + ",";
+    json += "\"setback_temperature\":" + String(sbTemp / 10.0f, 1) + ",";
+    json += "\"setBackTemp\":" + String(sbTemp) + ",";
+    json += "\"slots\":{" + jsonScheduleSlots() + "}";
+    json += ",\"slots_per_day\":" + String(m.v0_linked ? 1 : 2);
+    if (m.v0_linked) {
+      // Firmware 2.25: the daily range of each weekday, in minutes since midnight. Whether a day is switched on is not known.
+      static const char* const days[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+      json += ",\"day_ranges\":{";
+      for (int d = 0; d < 7; d++) json += String(d ? "," : "") + "\"" + days[d] + "\":{\"start\":" + String(m.v0_sched[2 * d]) + ",\"end\":" + String(m.v0_sched[2 * d + 1]) + "}";
+      json += "}";
+    }
+    json += "}";
+    web.send(200, "application/json", json);
+    return;
+  }
+
+  // POST / PUT: delegate to handleApiControls
+  handleApiControls();
+}
+
+// GET /log (compatibilité open-firenet) — envoyé par morceaux depuis le tampon circulaire.
+static void handleLog() {
+  uint64_t total, pos;
+  {
+    std::lock_guard<std::mutex> lk(g_logMx);
+    logFlushPendingLocked();
+    total = g_logTotal;
+    pos = total > g_logSize ? total - g_logSize : 0;
+  }
+  char hdr[160];
+  int hn = snprintf(hdr, sizeof hdr,
+      "=== journal: uptime=%lus, %llu octets ecrits, %s, tas libre=%u (min %u) ===\n",
+      (unsigned long)(millis() / 1000), (unsigned long long)total,
+      pos ? "ANCIEN CONTENU ECRASE" : "complet depuis le boot",
+      (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
+  web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  web.send(200, "text/plain", "");
+  web.sendContent(hdr, (size_t)hn);
+  char chunk[1024];
+  bool first = (pos != 0);       // on peut démarrer au milieu d'une ligne : la sauter
+  while (pos < total) {
+    size_t n;
+    {
+      std::lock_guard<std::mutex> lk(g_logMx);
+      if (g_logTotal > g_logSize && pos < g_logTotal - g_logSize) pos = g_logTotal - g_logSize;
+      n = (size_t)(total - pos); if (n > sizeof chunk) n = sizeof chunk;
+      size_t at = (size_t)(pos % g_logSize);
+      if (n > g_logSize - at) n = g_logSize - at;
+      memcpy(chunk, g_logRing + at, n);
+    }
+    pos += n;
+    size_t off = 0;
+    if (first) { const char* nl = (const char*)memchr(chunk, '\n', n); off = nl ? (size_t)(nl - chunk) + 1 : n; if (nl) first = false; }
+    if (n > off) web.sendContent(chunk + off, n - off);
+  }
+  if (total == 0) web.sendContent("Pas de logs recents.\n");
+  web.sendContent("");
+}
+
+// GET/POST /api/log_size {"kb":16|32|256} -> the size of the history of the exchanges with the stove. Stored; applied at the next restart.
+static void handleLogSize() {
+  if (web.method() == HTTP_POST) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
+    for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
+    for (const auto& p : kv) if (p.first == "kb") {
+      int kb = atoi(p.second.c_str());
+      bool ok = (kb == 16 || kb == 32 || (psramFound() && kb == 256));
+      if (!ok) { web.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid kb\"}"); return; }
+      g_logWantedKb = (size_t)kb;
+      Preferences lp; lp.begin("firenet", false); lp.putUShort("log_kb", (uint16_t)kb); lp.end();
+    }
+  }
+  size_t running = g_logSize / 1024;
+  String opts = psramFound() ? "[16,32,256]" : "[16,32]";
+  web.send(200, "application/json", String("{\"ok\":true,\"kb\":") + (unsigned)g_logWantedKb + ",\"running_kb\":" + (unsigned)running +
+           ",\"options\":" + opts + ",\"restart_needed\":" + (running != g_logWantedKb ? "true" : "false") + "}");
+}
+
+// --------------------------------------------------------------------- setup
+void setup() {
+  logRingBegin();   // first: the largest block of memory is still whole
+  {
+    Preferences p; p.begin("firenet", true);
+    g_ethBoard = p.getString("eth_board", "none");
+    firenet::ethernetEnabled = g_ethBoard == "waveshare_s3_eth";
+    g_dispBoard = p.getString("disp_board", kDefaultBoard);
+    p.end();
+    g_dispBootBoard = g_dispBoard;
+    // Ethernet owns the SPI pins on this board, including pins used by display profiles.
+    g_display.setBoard(firenet::ethernetEnabled ? "none" : g_dispBoard.c_str());
+    if (!firenet::ethernetEnabled && (g_dispBoard == "tdongle" || g_dispBoard == "pocket_dongle")) {
+      g_dispActive = true;
+      g_display.start();   // first, so that the logo shows while the rest starts
+    } else if (!firenet::ethernetEnabled && (g_dispBoard == "tdongle_off" || g_dispBoard == "pocket_dongle_off")) {
+      g_display.blank();
+    }
+  }
+  readRestartReason();
+  loadCrashInfo();
+  DBG.begin(115200);
+  DBG.println("\n[Open Firenet] boot");
+  if (psramFound()) {
+    char b[64];
+    snprintf(b, sizeof(b), "PSRAM: %u KB total, %u KB free", (unsigned)(ESP.getPsramSize() / 1024), (unsigned)(ESP.getFreePsram() / 1024));
+    logEntry("sys", b);
+    DBG.println(b);
+  } else if (firenet::hasHardwarePsram()) {
+    char b[80];
+    snprintf(b, sizeof(b), firenet::hasOctalPsram() ? "PSRAM: %u KB detected via eFuse (standard build)"
+                                                    : "PSRAM: %u KB quad, not supported (standard build)",
+             (unsigned)(firenet::hardwarePsramBytes() / 1024));
+    logEntry("sys", b);
+    DBG.println(b);
+  } else {
+    logEntry("sys", "PSRAM: not detected");
+    DBG.println("PSRAM: not detected");
+  }
+  buildNames();
+
+  // USB CDC avec les identifiants fixés AVANT begin
+  USB.VID(OPENFIRENET_USB_VID);
+  USB.PID(OPENFIRENET_USB_PID);
+  USB.manufacturerName("Open-Firenet");
+  USB.productName("Open-Firenet (V1)");
+  USB.serialNumber("23176212");
+  STOVE.setRxBufferSize(4096);     // room for three full messages of the stove (see onUsbCdcRxOverflow)
+  STOVE.begin();                   // CDC TinyUSB vers le poêle
+  // This device stays permanently wired into the stove: the Arduino
+  // "1200-baud / DTR touch reset" watcher (on by default, reboot_enable=true
+  // in USBCDC) serves no purpose here, and an unexpected DTR/RTS sequence
+  // from the stove's USB driver could trigger it by accident -- silently
+  // dropping the ESP32 into the bootloader mid-handshake, which would look
+  // exactly like an infinite probe loop from the stove's side.
+  STOVE.enableReboot(false);
+  STOVE.onEvent(ARDUINO_USB_CDC_RX_OVERFLOW_EVENT, onUsbCdcRxOverflow);
+  STOVE.onEvent(ARDUINO_USB_CDC_LINE_STATE_EVENT, onUsbCdcLineState);
+  STOVE.onEvent(ARDUINO_USB_CDC_LINE_CODING_EVENT, onUsbCdcLineCoding);
+  USB.begin();
+
+  g_link = new firenet::DongleLink(txToStove, nowMs);
+  g_link->onDebug([](const char* dir, const std::string& f){
+    if (strcmp(dir, "drop") == 0) {
+      logEntry("drop", f);
+      return;
+    }
+    // While the numeric link of firmware 2.25 is active, the text link only sees its answers as noise; the "v0 rx" lines
+    // already hold every change, and the raw ones used to push the start of the session out of the small log ring.
+    if (g_v0 && g_v0->engaged() && strcmp(dir, "rx") == 0) return;
+    std::string safe = firenet::sanitizeForLog(f);
+    DBG.printf("[%s %u] ", dir, (unsigned)safe.size());
+    for (char c : safe) { if (c=='\n') DBG.print("\\n"); else if (c=='\r') DBG.print("\\r");
+                       else if (c>=32 && c<127) DBG.print(c); else DBG.print('.'); }
+    DBG.println();
+    logEntry(dir, safe);
+  });
+  g_v0 = new firenet::LinkV0Probe(txToStove, nowMs);
+  g_v0->onDebug([](const char* dir, const std::string& f){
+    DBG.printf("[%s] %s\n", dir, f.c_str());
+    logEntry(dir, f);
+  });
+  g_v0->onValue([](int code, const std::string& text){
+    firenet::v0map::apply(g_link->modelMutable(), code, text, millis());
+  });
+
+  prefs.begin("firenet", true);
+  g_link->setTxGapMs(prefs.getUInt("txgap", firenet::DongleLink::TX_GAP_MS));
+  wifiSsid = prefs.getString("ssid", "");
+  wifiPass = prefs.getString("pass", "");
+  g_wifiPowerSaving = prefs.getBool("wifi_ps", true);   // read before the Wi-Fi starts, see applyWifiPowerSaving
+  g_dispCfg.fromPrefs(prefs.getString("disp_cfg", "").c_str());   // screens of the small display
+  String hcsr04Saved = prefs.getString("hcsr_cfg", "");
+  prefs.end();
+
+  if (firenet::ethernetEnabled) {
+    WiFi.mode(WIFI_OFF);
+    g_staStart = millis() | 1;
+    g_link->setCredentials("Ethernet", "", "", stationMac().c_str());
+    if (!firenet::beginEthernet()) DBG.println("[eth] W5500 initialization failed; setup hotspot will open after 20 s");
+  } else if (wifiSsid.length()) {
+    g_link->setCredentials(wifiSsid.c_str(), wifiPass.c_str());
+    g_isApMode = false;
+    g_staStart = millis();
+    // Connexion STA robuste — méthode open-firenet (fonctionne en coexistence USB
+    // natif TinyUSB) : TX power max, config bas niveau + connect
+    // différé. WiFi.begin() seul échoue (status=6 / no assoc).
+    WiFi.persistent(false);
+    WiFi.setAutoReconnect(false);
+    // Power saving as the owner chose it, through the library: on the "station started" event it applies its
+    // own setting, which undoes a direct esp_wifi_set_ps() made here (issue #82).
+    applyWifiPowerSaving();
+    WiFi.mode(WIFI_STA);
+    WiFi.onEvent([](WiFiEvent_t e, WiFiEventInfo_t info){
+      if (e == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+        DBG.printf("[wifi] DISCONNECTED reason=%d, next attempt in %u ms\n", info.wifi_sta_disconnected.reason, (unsigned)g_wifiRetryMs);
+        if (g_wifiUp) { g_wifiUp = false; g_wifiDisconnects++; }
+        uint32_t at = millis() + g_wifiRetryMs;
+        g_wifiConnectAt = at ? at : 1;                       // 0 means "nothing scheduled"
+        g_wifiRetryMs = g_wifiRetryMs < 5000 ? 5000 : 30000;
+      } else if (e == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+        g_staConnected = true; g_wifiUp = true;
+        g_wifiRetryMs = 1000;
+        if (g_isApMode) g_leaveApMode = true;                // done in loop(), not in the Wi-Fi event task
+        DBG.printf("[wifi] GOT_IP %s\n", WiFi.localIP().toString().c_str());
+        g_link->setCredentials(wifiSsid.c_str(), wifiPass.c_str(),
+                               WiFi.localIP().toString().c_str(), stationMac().c_str());
+        // The status is not pushed from here: loop() pushes it at its next cycle (pushStatusIfDue sees the new address),
+        // with the signal it has just measured instead of a placeholder (issue #176).
+      }
+    });
     WiFi.setTxPower(WIFI_POWER_17dBm);
     esp_wifi_set_max_tx_power(68);
-    addLog("WiFi retry MAC: " + WiFi.macAddress());
     {
       wifi_config_t conf = {};
-      memcpy(conf.sta.ssid,     wifiSsid.c_str(), min(wifiSsid.length(), (size_t)32));
-      memcpy(conf.sta.password, wifiPass.c_str(), min(wifiPass.length(), (size_t)64));
-      conf.sta.threshold.authmode  = WIFI_AUTH_OPEN;
-      conf.sta.pmf_cfg.capable     = true;
-      conf.sta.pmf_cfg.required    = false;
+      memcpy(conf.sta.ssid,     wifiSsid.c_str(), min((size_t)wifiSsid.length(), (size_t)32));
+      memcpy(conf.sta.password, wifiPass.c_str(), min((size_t)wifiPass.length(), (size_t)64));
+      // With a password, only an encrypted network is accepted: an open access point (or an old WEP one) that
+      // shows the same name is not joined. Without a password the network is meant to be open.
+      conf.sta.threshold.authmode = wifiPass.length() > 0 ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+      conf.sta.pmf_cfg.capable    = true;
+      conf.sta.pmf_cfg.required   = false;
       esp_wifi_set_config(WIFI_IF_STA, &conf);
     }
     esp_wifi_set_max_tx_power(68);
-    wifiConnectPendingAt = millis() + 500;
+    g_wifiConnectAt = millis() + 500;   // connect différé (laisse le driver se poser)
+    DBG.printf("[wifi] STA (background) -> %s\n", wifiSsid.c_str());
+  } else {
+    startApMode();
   }
 
-  if (wifiConnectPendingAt > 0 && now >= wifiConnectPendingAt) {
-    wifiConnectPendingAt = 0;
-    esp_wifi_connect();
+  ArduinoOTA.setHostname("open-firenet");
+  loadOtaPassword();
+  if (g_otaHash.length() == 64) ArduinoOTA.setPasswordHash(g_otaHash.c_str());
+  ArduinoOTA.onEnd([]() { noteRestart(NOTE_UPDATE); });   // the update library restarts the chip by itself
+  ArduinoOTA.begin();
+  g_updater = new firenet::Updater(OPENFIRENET_VERSION, stoveStateName, []() { noteRestart(NOTE_UPDATE); });
+  g_updater->setMemoryHooks([]() { if (g_dispActive) g_display.stop(); }, []() { if (g_dispActive) g_display.start(); });
+  g_updater->begin();
+
+  if (MDNS.begin("open-firenet")) {
+    MDNS.addService("http", "tcp", 80);
+    DBG.println("[mdns] http://open-firenet.local");
   }
-  if (wifiNow && !wifiWas) {
-    esp_wifi_set_ps(WIFI_PS_NONE);
-    wifiSsidHex = ssidToHex(wifiSsid);
-    if (!ntpDone) startNTP();
-    if (MDNS.begin("open-firenet"))
-      addLog("mDNS: http://open-firenet.local");
-    if (!serverStarted) { server.begin(); serverStarted = true; addLog("HTTP server started"); }
-    addLog("WiFi connected: " + WiFi.localIP().toString() + " RSSI=" + String(WiFi.RSSI()) + "dBm");
-    if (mainLoopActive && rtcSynced) {
-      sendGetCDCStatus(true);
-      lastCDCKeepaliveMs = now;
+
+  web.on("/", handleRoot);
+  web.on("/api/version", handleVersion);
+  web.on("/api/state", handleState);
+  web.on("/api/control", handleApiControls);
+  web.on("/api/controls", handleApiControls);
+  web.on("/api/schedule", handleApiSchedule);
+  web.on("/api/restart", HTTP_POST, handleRestart);
+  web.on("/api/update", handleUpdate);
+  web.on("/api/txgap", handleTxGap);
+  web.on("/api/mqtt", handleMqtt);
+  web.on("/api/access", handleAccess);
+  web.on("/api/wifi_power_saving", handleWifiPowerSaving);
+  web.on("/api/hcsr04", handleHcsr04);
+  web.on("/api/log_size", handleLogSize);
+  web.on("/api/display", handleDisplay);
+  web.on("/api/ethernet", handleEthernet);
+  web.on("/api/extensions", handleExtensions);
+  web.on("/api/wifi", HTTP_POST, handleWifi);
+  web.on("/api/forget", HTTP_POST, handleForget);
+  web.on("/api/scan", handleScan);
+
+  // Détection Portail Captif (iOS, Android, Windows)
+  web.on("/hotspot-detect.html", handleCaptiveRedirect);
+  web.on("/library/test/success.html", handleCaptiveRedirect);
+  web.on("/generate_204", handleCaptiveRedirect);
+  web.on("/gen_204", handleCaptiveRedirect);
+  web.on("/connecttest.txt", handleCaptiveRedirect);
+  web.on("/ncsi.txt", handleCaptiveRedirect);
+
+  web.onNotFound([](){
+    if (g_isApMode) {
+      handleCaptiveRedirect();
+      return;
     }
-  }
-  wifiWas = wifiNow;
+    web.send(404, "text/plain", "Not Found");
+  });
 
-  if (now - lastHeartbeatMs >= 10000) {
-    lastHeartbeatMs = now;
-    addLog("--- alive loop=" + String(mainLoopActive) +
-           " prov=" + String(provisioningMode) +
-           " wifi=" + String(wifiNow) +
-           " wst=" + String(WiFi.status()) + " ---");
-  }
+  // Routes compatibilité open-firenet & Home Assistant
+  web.on("/log", handleLog);
 
-  if (phase1SentAt > 0 && phase2GetSentAt == 0 && !phase2Done && now - phase1SentAt >= 1000) {
-    phase2GetSentAt = now;
-    bool full = !provisioningMode;
-    addLog("--- Phase 2 step 1: GET " + String(full?"full":"blank(prov)") + " ---");
-    sendGetCDCStatus(full);
-  }
+  mqttLoadSettings();
+  static const char* WEB_HEADERS[] = {"Origin"};
+  web.collectHeaders(WEB_HEADERS, 1);
+  loadExtraHosts();
+  web.addMiddleware(webGuard);
+  web.begin();
+  DBG.println("[web] démarré (avec portail captif + compatibilité open-firenet)");
 
-  if (phase2GetSentAt > 0 && !phase2Done && now - phase2GetSentAt >= 300) {
-    phase1SentAt = 0; phase2GetSentAt = 0; phase2Done = true;
-    bool full = !provisioningMode;
-    addLog("--- Phase 2 step 2: POST " + String(full?"full":"blank(prov)") + " ---");
-    sendPostCDCStatus(full);
-  }
+  g_extMgr.pinRegistry().reserveBoardDisplay(g_dispBootBoard.c_str());
+  g_extMgr.pinRegistry().reserveBoardEthernet(g_ethBoard.c_str());
+#if FIRENET_EXT_DUMMY
+  g_extMgr.registerExtension(&g_dummyExt);
+#endif
+  g_extMgr.loadFromNvs(prefs);
+  g_extMgr.begin(millis());
 
-  if (phase2EchoAt > 0 && !mainLoopActive && now - phase2EchoAt >= 600) {
-    phase2EchoAt = 0; mainLoopActive = true;
-    lastPollMs = now; lastSensorPollMs = now;
-    addLog("--- ACK OK → MAIN LOOP ---");
-    sendRaw("OK\r\n");
-  }
-
-  if (mainLoopActive && !rtcSynced) {
-    rtcSynced = true; lastCDCKeepaliveMs = now;
-    String ts = buildRTCTimestamp();
-    addLog("--- RTC: " + ts.substring(0, ts.indexOf('\r')));
-    sendStove(ts);
-    delay(200);
-    sendRaw("GET_NETWORKS_FINISHED\n");
-    addLog(">>> GET_NETWORKS_FINISHED (init)");
-  }
-
-  if (mainLoopActive && rtcSynced && now - lastCDCKeepaliveMs >= 5000) {
-    lastCDCKeepaliveMs = now;
-    if (provisioningMode) {
-      sendPostCDCStatus(false);
-      drainFor(300);
+  if (!hcsr04Saved.isEmpty()) {
+    Hcsr04Config saved;
+    if (firenet::hcsr04ParseConfig(hcsr04Saved.c_str(), saved) &&
+        (!saved.enabled || hcsr04PinsAvailable(saved))) {
+      applyHcsr04Config(saved);
     } else {
-      sendGetCDCStatus(true);
-      delay(50);
-      sendPostCDCStatus(true);
-      drainFor(500);
+      DBG.println("[hcsr04] invalid saved configuration; using defaults");
     }
   }
-
-  if (mainLoopActive && rtcSynced && needsRearm) {
-    needsRearm = false; lastPollMs = now;
-    pendingControlsWrite = true;
-    prefs.putString("ctrl", desiredControls);
-    sendRaw("GET_NETWORKS_FINISHED\n");
-    addLog("--- Re-arm controls ---");
+  g_hcsr04TaskStarted = xTaskCreatePinnedToCore(hcsr04Task, "hcsr04", 3072, nullptr, 1, nullptr, 0) == pdPASS;
+  if (!g_hcsr04TaskStarted) {
+    Hcsr04Config disabled = g_hcsr04Cfg;
+    disabled.enabled = false;
+    applyHcsr04Config(disabled);
+    DBG.println("[hcsr04] could not start measurement task");
   }
+}
 
-  if (scanRequested && !scanBusy) {
-    if (cachedNetworksMsg.length() > 0) {
-      scanRequested = false;
-      addLog("--- WiFi scan: cache available → sending immediately ---");
-      sendRaw(cachedNetworksMsg);
-      addLog(">>> GET_NETWORKS=1; (cached)");
-      scanAwaitingGNF = true;
-      WiFi.scanNetworks(true);
-      scanBusy = true;
+
+// ---------------------------------------------------------------------- loop
+void loop() {
+  if (firenet::ethernetEnabled) {
+    static IPAddress previousIP;
+    IPAddress ip = ETH.hasIP() ? ETH.localIP() : IPAddress();
+    if (ip != previousIP) {
+      previousIP = ip;
+      bool connected = ETH.hasIP();
+      DBG.printf("[eth] %s %s\n", connected ? "GOT_IP" : "disconnected", ip.toString().c_str());
+      g_staStart = connected ? 0 : (millis() | 1);
+      if (connected && g_isApMode) g_leaveApMode = true;
+      g_link->setCredentials("Ethernet", "", connected ? ip.toString().c_str() : "", stationMac().c_str());
+      g_link->setRssi(0);
+      if (g_link->model().version_ack) g_link->pushStatus();
+    }
+  }
+  if (g_dispActive) { static uint32_t lastDisp = 0; if (millis() - lastDisp >= 1000) { lastDisp = millis(); updateDisplay(); } }
+  // 0) connect WiFi différé (laisse le driver se poser après config bas niveau)
+  if (g_wifiConnectAt && (int32_t)(millis() - g_wifiConnectAt) >= 0) {
+    if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) {
+      g_wifiConnectAt = millis() + 3000;                     // a network scan is running (setup page): after it
     } else {
-      addLog("--- WiFi scan ---");
-      WiFi.mode(WIFI_STA);
-      WiFi.scanNetworks(true);
-      scanBusy = true;
+      g_wifiConnectAt = 0;
+      esp_wifi_connect();
+      DBG.println("[wifi] esp_wifi_connect()");
     }
   }
-  if (scanBusy) {
-    int n = WiFi.scanComplete();
-    if (n >= 0) {
-      scanBusy = false;
-      lastProactiveScanMs = now;
-      if (!mainLoopActive || !rtcSynced) {
-        WiFi.scanDelete();
-        addLog("Scan: " + String(n) + " networks — main loop not ready, ignored");
+  // The home network answered while the setup access point was up: the bridge is back on it, setup mode ends.
+  if (g_leaveApMode) {
+    g_leaveApMode = false;
+    dnsServer.stop();
+    WiFi.softAPdisconnect(true);
+    g_isApMode = false;
+    DBG.printf("[net] back on the home network (%s): setup access point closed\n", firenet::networkIP().toString().c_str());
+  }
+
+  // Secours : si échec de connexion STA après 20s, basculer en AP pour permettre la configuration
+  if (!g_isApMode && !firenet::networkConnected() && (firenet::ethernetEnabled || !g_staConnected) && g_staStart && (millis() - g_staStart > 20000)) {
+    DBG.println("[net] no connection after 20 s: setup access point started, still trying the LAN");
+    g_staStart = 0;
+    startApMode();
+  }
+
+  if (g_isApMode) {
+    dnsServer.processNextRequest();
+  }
+
+  // 0b) provisioning série (Option C) : commande SETWIFI:<ssid>:<pass> sur UART0 (DBG) et CDC TinyUSB (STOVE)
+  handleSerialProvisioning();
+
+  // 1) traiter les trames du poêle
+  g_link->poll();
+  if (g_v0) { g_v0->poll(g_link->model().version_ack); g_link->setPaused(g_v0->engaged()); }
+
+  // 1b) Watchdog RX : une fois la version acquittée, le poêle répond en continu
+  // (POST_CDCDEVICE_STATUS à chaque cycle). Si plus AUCUN octet reçu pendant
+  // RX_TIMEOUT_MS alors qu'on émet toujours, le lien est figé -> on redémarre
+  // pour forcer la ré-énumération USB et un nouveau handshake.
+  static const uint32_t RX_TIMEOUT_MS = 60000;
+  if (g_link->model().version_ack &&
+      (millis() - g_link->model().last_rx_ms) > RX_TIMEOUT_MS) {
+    DBG.printf("[wd] aucun RX depuis %lus -> ESP.restart()\n", RX_TIMEOUT_MS / 1000);
+    delay(50); restartBecause(NOTE_STOVE_SILENT);
+  }
+
+  // The stove acknowledged the version once since the boot, then went back to refusing it (it answers "0" to every probe) and
+  // kept refusing: nothing in the link recovers from that, and the check above does not see it (it needs the version
+  // acknowledged). A restart, which enumerates the USB device again like unplugging the key, did bring the link back for a user
+  // (issue #121). Only after an acknowledgement in this session, so that a bridge on a stove that is off never restarts, and not
+  // while an update is being installed.
+  static const uint32_t LINK_LOST_RESTART_MS = 300000;
+  static uint32_t linkLostSince = 0;
+  if (g_link->model().version_ack || g_link->model().detections == 0) linkLostSince = 0;
+  else if (linkLostSince == 0) linkLostSince = millis() | 1;
+  if (linkLostSince && millis() - linkLostSince > LINK_LOST_RESTART_MS &&
+      !(g_updater && (strcmp(g_updater->status().state, "downloading") == 0 || strcmp(g_updater->status().state, "verifying") == 0 ||
+                      strcmp(g_updater->status().state, "installing") == 0))) {
+    DBG.printf("[wd] liaison perdue depuis %lus -> ESP.restart()\n", LINK_LOST_RESTART_MS / 1000);
+    delay(50); restartBecause(NOTE_STOVE_LOST);
+  }
+
+  // 2) cycle de lecture périodique une fois la version acquittée
+  if (g_link->model().version_ack && g_link->txIdle() && millis() - lastPoll > 2000) {
+    lastPoll = millis();
+    if (WiFi.status() == WL_CONNECTED) g_link->setRssi(WiFi.RSSI());  // RSSI réel (§7.4)
+
+    if (g_link->induoDialect()) {
+      // Firmware 2.26/2.27 (V1): names registered once, status every ~20s. A detected 2.28 runs the DOMO loop
+      // below, the one a real LIVO 2.28 works with (see induoDialect()).
+      static uint32_t v1Cycle = 0;
+      v1Cycle++;
+      if (v1Cycle % 10 == 0) {
+        // About every 20 s: refresh the status. The PRIO 2 records arrive by themselves at every 30th
+        // GET_REVISION; pollPrio2Sensors() sends nothing (a GET_SENSORS frame would empty the registered names).
+        g_link->pollPrio2Sensors();
+        g_link->requestStatus();
       } else {
-        addLog("Scan: " + String(n) + " networks");
-        int cnt = min(n, 16);
-        String msg = "GET_NETWORKS=1;\n";
-        for (int i = 0; i < cnt; i++) {
-          String ssid = WiFi.SSID(i);
-          String hex;
-          for (int j = 0; j < (int)ssid.length(); j++) {
-            char b[3]; sprintf(b, "%02X", (uint8_t)ssid[j]); hex += b;
-          }
-          msg += hex + "=" + String(WiFi.RSSI(i)) + "\n";
-          addLog("  " + String(i) + ": " + ssid + " (" + String(WiFi.RSSI(i)) + "dBm)");
-        }
-        WiFi.scanDelete();
-        cachedNetworksMsg = msg;
-        if (scanRequested) {
-          scanRequested = false;
-          sendRaw(msg);
-          addLog(">>> GET_NETWORKS=1; (" + String(cnt) + " networks) [from active scan]");
-          scanAwaitingGNF = true;
-        } else {
-          addLog("Proactive scan: cache updated (" + String(cnt) + " networks)");
-        }
+        // Routine (toutes les 2s) : PRIO 1 capteurs + contrôles
+        g_link->pollSensors();
+        g_link->pollControls();
       }
-    } else if (n == WIFI_SCAN_FAILED) {
-      scanBusy = false;
-      addLog("Scan FAIL");
-    }
-  }
-
-  if (mainLoopActive && rtcSynced && !scanBusy &&
-      now - lastProactiveScanMs >= 30000) {
-    lastProactiveScanMs = now;
-    WiFi.scanNetworks(true);
-    scanBusy = true;
-    addLog("--- Proactive scan ---");
-  }
-
-  if (mainLoopActive && lastPollMs > 0 && now - lastPollMs >= 15000) {
-    lastPollMs = now; lastSensorPollMs = now;
-    pollInProgress = true;
-    sendRaw("GET_NETWORKS_FINISHED\n");
-    drainFor(300);
-    pendingControlsWrite = false;
-    sendGetControls();
-    delay(50);
-    sendStove("GET_REVISION=0; revision=12201; frequency=30; \n");
-    sendStove("GET_FIRENET_STATUS=0; \n");
-    drainFor(100);
-    sendRaw("TRANSFER_COMPLETED\n");
-    drainFor(2000);
-    sendRaw("TRANSFER_COMPLETED\n");
-    drainFor(500);
-    pollInProgress = false;
-  }
-
-  if (Serial.available()) {
-    String cmd = Serial.readStringUntil('\n');
-    cmd.trim();
-    if (cmd.startsWith("SETWIFI:")) {
-      int c1 = cmd.indexOf(':', 8);
-      if (c1 > 8) {
-        String ssid = cmd.substring(8, c1);
-        String pass = cmd.substring(c1 + 1);
-        String hex;
-        for (int i = 0; i < (int)ssid.length(); i++) {
-          char b[3]; sprintf(b, "%02X", (uint8_t)ssid[i]); hex += b;
-        }
-        addLog("SETWIFI cmd: ssid=\"" + ssid + "\" pass=" + String(pass.length()) + "c");
-        saveAndConnect(hex, pass, stoveId.length() ? stoveId : "3", stoveToken.length() ? stoveToken : "");
+    } else {
+      // V3 (DOMO V2.29+) : enregistrement préalable des sentinelles. The link clears both registrations at each new
+      // handshake: a DOMO that reset its link has empty name tables and posts nothing until they come again.
+      // The stove posts 8 sensors at every cycle and all the others only every 30 cycles (about a minute); while it
+      // burns, the full list is asked for every 10 s (a GET_SENSORS frame restarts that count), so that the flame
+      // temperature, the fans and the auger follow the ignition and the burn-off.
+      static uint32_t lastFullList = 0;
+      const auto& lm = g_link->model();
+      const char* bName; const char* bLabel; bool burning;
+      mainStateNames(sensorValue(lm, "mainState", 1), sensorValue(lm, "subState", 0), sensorValue(lm, "flame", 0), bName, bLabel, burning);
+      if (!g_link->domoSensorsRegistered()) {
+        // Phase 1 : enregistrer la table complète des capteurs dans le poêle
+        g_link->pollSensors(SENSOR_NAMES);
+        lastFullList = millis();
+      } else if (!g_link->domoControlsRegistered()) {
+        // Phase 2 : enregistrer la table des controls
+        g_link->pollControls(CONTROL_NAMES);
+      } else if (burning && millis() - lastFullList >= 10000) {
+        g_link->pollSensors(SENSOR_NAMES);
+        lastFullList = millis();
+      } else {
+        // Phase 3 : routine d'interrogation cadencée
+        g_link->pushStatusIfDue();   // the Wi-Fi status shown on the stove panel (issue #176)
+        g_link->requestStatus();
+        g_link->sendRevision();
+        g_link->transferCompleted();
+        g_link->transferCompleted();
       }
     }
   }
 
-  if (USBSerial.available()) {
-    USBSerial.setTimeout(50);
-    String raw = USBSerial.readStringUntil('\n');
-    while (raw.length() > 0 &&
-           (raw[raw.length()-1]=='\r' || raw[raw.length()-1]==';' || raw[raw.length()-1]==' '))
-      raw.remove(raw.length()-1);
-    processStoveCommand(raw);
-    while (USBSerial.available()) {
-      String extra = USBSerial.readStringUntil('\n');
-      while (extra.length() > 0 &&
-             (extra[extra.length()-1]=='\r' || extra[extra.length()-1]==';' || extra[extra.length()-1]==' '))
-        extra.remove(extra.length()-1);
-      processStoveCommand(extra);
-    }
+  // 3) battement de cœur sur le port COM (diagnostic terrain)
+  static uint32_t lastBeat = 0;
+  if (millis() - lastBeat > 3000) {
+    lastBeat = millis();
+    const auto& m = g_link->model();
+    DBG.printf("[hb] ack=%d gen=%d in=%u out=%u rev=%ld sensors=%u controls=%u rssi=%d\n",
+               m.version_ack, m.generation, m.frames_in, m.frames_out,
+               (long)m.revision, (unsigned)m.sensors.size(),
+               (unsigned)m.controls.size(),
+               WiFi.status()==WL_CONNECTED ? WiFi.RSSI() : 0);
+    DBG.printf("[hb] dropped=%u cdc_connected=%d txfree=%d\n",
+               (unsigned)g_link->dropped(), (bool)STOVE, STOVE.availableForWrite());
+    DBG.printf("[wifi] status=%d ip=%s rssi=%d ssid=%s\n",
+               (int)WiFi.status(), WiFi.localIP().toString().c_str(),
+               (int)WiFi.RSSI(), WiFi.SSID().c_str());
+    // suivi santé (fuite/fragmentation heap, âge du dernier RX) — diagnostic longue durée
+    DBG.printf("[sys] uptime=%lus heap=%u maxblock=%u rxAge=%lums\n",
+               (unsigned long)(millis() / 1000), (unsigned)ESP.getFreeHeap(),
+               (unsigned)ESP.getMaxAllocHeap(),
+               (unsigned long)(millis() - g_link->model().last_rx_ms));
+    // dump positionnel brut : index=valeur, pour calibrer §14 sur poêle réel
+    DBG.printf("[sp] n=%u:", (unsigned)m.sensors_pos.size());
+    for (size_t i = 0; i < m.sensors_pos.size(); i++) DBG.printf(" %u=%ld", (unsigned)i, m.sensors_pos[i]);
+    DBG.printf("\n[cp] n=%u:", (unsigned)m.controls_pos.size());
+    for (size_t i = 0; i < m.controls_pos.size(); i++) DBG.printf(" %u=%ld", (unsigned)i, m.controls_pos[i]);
+    DBG.print("\n");
   }
+
+  ArduinoOTA.handle();
+  if (g_updater) g_updater->poll();
+  // A freshly installed image stays "pending" until it has run for a while on Wi-Fi; if it never gets there, the next
+  // restart brings the previous image back.
+  if (!g_imageConfirmed && g_wifiUp && millis() > 30000) { g_imageConfirmed = true; esp_ota_mark_app_valid_cancel_rollback(); }
+  g_extMgr.poll(millis());
+  if (g_extMgr.consumeNvsDirty()) g_extMgr.saveToNvs(prefs);
+  web.handleClient();
+  mqttLoop();
 }
