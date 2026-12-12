@@ -112,3 +112,16 @@ jobs:
             --build-cache-path ~/.arduino15/build-cache \
             --output-dir .build-psram \
             open-firenet/open-firenet.ino
+
+      - name: Install Pellet Extension Library
+        run: arduino-cli lib install "VL53L0X"
+
+      - name: Compile ESP32-S3 Sketch (Pellet Extension)
+        run: |
+          mkdir -p .build-pellet ~/.arduino15/build-cache
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,FlashSize=4M,PartitionScheme=min_spiffs \
+            --build-property "compiler.cpp.extra_flags=-DFIRENET_EXT_PELLET=1" \
+            --build-cache-path ~/.arduino15/build-cache \
+            --output-dir .build-pellet \
+            open-firenet/open-firenet.ino
