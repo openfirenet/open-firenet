@@ -258,6 +258,18 @@ int main() {
     assert(mgr.setExtensionConfig("pellet_level", false, cfg, &err));
     assert(!pellet.isRunning());
     assert(!mgr.i2cBus().isReady());
+
+    // Contradictory geometry config: min_distance_cm >= tank_height_cm must be rejected
+    std::map<std::string, std::string> bad_cfg = {
+      {"tank_height_cm", "20.0"},
+      {"min_distance_cm", "30.0"},
+      {"capacity_kg", "40.0"},
+      {"low_threshold_percent", "20.0"}
+    };
+    assert(!pellet.begin(bad_cfg, mgr.i2cBus(), &err));
+    assert(!pellet.isRunning());
+    assert(!pellet.isHealthy());
+    assert(err.find("Min distance must be smaller than tank height") != std::string::npos);
   }
   std::cout << "PelletExtension checks: OK" << std::endl;
 

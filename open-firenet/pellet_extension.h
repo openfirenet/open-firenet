@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -21,10 +22,19 @@ class PelletExtension : public Extension {
   PelletExtension() {
     initValues(values_);
     initValues(pending_values_);
+#ifdef ARDUINO
+    done_sem_ = xSemaphoreCreateBinary();
+#endif
   }
 
   ~PelletExtension() override {
     stop();
+#ifdef ARDUINO
+    if (done_sem_) {
+      vSemaphoreDelete(done_sem_);
+      done_sem_ = nullptr;
+    }
+#endif
   }
 
   const char* id() const override { return "pellet_level"; }
@@ -46,8 +56,29 @@ class PelletExtension : public Extension {
   bool begin(const std::map<std::string, std::string>& config, I2CBus& bus, std::string* error_msg) override {
     stop();
 
+#ifdef ARDUINO
+    if (task_.load() != nullptr) {
+      if (error_msg) *error_msg = "Previous sensor task still running";
+      running_ = false;
+      healthy_ = false;
+      status_ = "Task stop timeout";
+      return false;
+    }
+#endif
+
     bus_ = &bus;
     parseConfig(config);
+
+    if (!cfg_.isValid()) {
+      const char* msg = (cfg_.min_distance_cm >= cfg_.tank_height_cm)
+          ? "Min distance must be smaller than tank height"
+          : "Invalid pellet sensor configuration";
+      if (error_msg) *error_msg = msg;
+      running_ = false;
+      healthy_ = false;
+      status_ = msg;
+      return false;
+    }
 
     if (!bus_->isReady()) {
       if (error_msg) *error_msg = "I2C bus not ready";
@@ -95,8 +126,20 @@ class PelletExtension : public Extension {
     status_ = "ok";
 
 #ifdef ARDUINO
-    stop_req_ = false;
-    xTaskCreatePinnedToCore(&PelletExtension::taskEntry, "fn_pellet", 4096, this, 1, &task_, 0);
+    if (done_sem_) {
+      xSemaphoreTake(done_sem_, 0);
+    }
+    stop_req_.store(false);
+    TaskHandle_t handle = nullptr;
+    BaseType_t rc = xTaskCreatePinnedToCore(&PelletExtension::taskEntry, "fn_pellet", 4096, this, 1, &handle, 0);
+    if (rc != pdPASS) {
+      if (error_msg) *error_msg = "Task start failed";
+      running_ = false;
+      healthy_ = false;
+      status_ = "Task start failed";
+      return false;
+    }
+    task_.store(handle);
 #else
     measureOnce();
     poll();
@@ -106,14 +149,18 @@ class PelletExtension : public Extension {
 
   void stop() override {
 #ifdef ARDUINO
-    if (task_) {
-      stop_req_ = true;
-      xTaskNotifyGive(task_);
-      uint32_t t0 = millis();
-      while (task_ && (millis() - t0 < 500)) {
-        delay(5);
+    TaskHandle_t t = task_.load();
+    if (t != nullptr) {
+      stop_req_.store(true);
+      xTaskNotifyGive(t);
+      if (done_sem_ && xSemaphoreTake(done_sem_, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        task_.store(nullptr);
+      } else if (task_.load() != nullptr) {
+        running_ = false;
+        healthy_ = false;
+        status_ = "Task stop timeout";
+        return;
       }
-      task_ = nullptr;
     }
 #endif
     running_ = false;
@@ -159,7 +206,6 @@ class PelletExtension : public Extension {
       }
       return def;
     };
-    cfg_.enabled = true;
     cfg_.tank_height_cm = get_f("tank_height_cm", 65.0f);
     cfg_.min_distance_cm = get_f("min_distance_cm", 10.3f);
     cfg_.capacity_kg = get_f("capacity_kg", 40.0f);
@@ -170,14 +216,17 @@ class PelletExtension : public Extension {
   static void taskEntry(void* arg) {
     auto* self = static_cast<PelletExtension*>(arg);
     self->taskLoop();
-    self->task_ = nullptr;
+    self->task_.store(nullptr);
+    if (self->done_sem_) {
+      xSemaphoreGive(self->done_sem_);
+    }
     vTaskDelete(nullptr);
   }
 
   void taskLoop() {
-    while (!stop_req_) {
+    while (!stop_req_.load()) {
       measureOnce();
-      if (stop_req_) break;
+      if (stop_req_.load()) break;
       ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
     }
   }
@@ -260,8 +309,9 @@ class PelletExtension : public Extension {
 
 #ifdef ARDUINO
   VL53L0X sensor_;
-  TaskHandle_t task_ = nullptr;
-  volatile bool stop_req_ = false;
+  std::atomic<TaskHandle_t> task_{nullptr};
+  std::atomic<bool> stop_req_{false};
+  SemaphoreHandle_t done_sem_ = nullptr;
 #endif
 };
 

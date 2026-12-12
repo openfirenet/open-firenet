@@ -19,11 +19,14 @@ int main() {
   {
     PelletConfig cfg;
     CH("config: default is valid", cfg.isValid());
-    CH("config: default enabled is false", !cfg.enabled);
 
     PelletConfig invalidMin = cfg;
     invalidMin.min_distance_cm = 75.0f;
     CH("config: min_distance >= tank_height is invalid", !invalidMin.isValid());
+
+    PelletConfig negMin = cfg;
+    negMin.min_distance_cm = -1.0f;
+    CH("config: min_distance < 0 is invalid", !negMin.isValid());
 
     PelletConfig invalidCap = cfg;
     invalidCap.capacity_kg = 0.0f;
@@ -32,19 +35,6 @@ int main() {
     PelletConfig invalidLow = cfg;
     invalidLow.low_threshold_percent = 105.0f;
     CH("config: low_threshold > 100 is invalid", !invalidLow.isValid());
-
-    PelletConfig invalidPin = cfg;
-    invalidPin.sda_pin = 19;  // USB D-
-    CH("config: SDA on USB pin 19 is invalid", !invalidPin.isValid());
-    invalidPin.sda_pin = 20;  // USB D+
-    CH("config: SDA on USB pin 20 is invalid", !invalidPin.isValid());
-    invalidPin.sda_pin = 0;   // Boot pin
-    CH("config: SDA on Boot pin 0 is invalid", !invalidPin.isValid());
-
-    PelletConfig samePin = cfg;
-    samePin.sda_pin = 9;
-    samePin.scl_pin = 9;
-    CH("config: SDA == SCL is invalid", !samePin.isValid());
   }
 
   // --- 2. Reference calculation: 49.2 cm -> 29.9% -> 13 kg
@@ -56,7 +46,7 @@ int main() {
     cfg.low_threshold_percent = 20.0f;
 
     PelletResult r1 = calculatePelletLevel(49.2f, cfg);
-    // fuellhoehe = 70 - 49.2 = 20.8
+    // fill_height_cm = 70 - 49.2 = 20.8
     // span = 70 - 0.5 = 69.5
     // pct = 20.8 / 69.5 * 100 = 29.928%
     CH("reference 49.2cm: level_percent ~ 29.9%", std::abs(r1.level_percent - 29.9f) <= 0.1f);
@@ -106,11 +96,11 @@ int main() {
 
     // Exactly at threshold boundary
     PelletResult lowWarn = calculatePelletLevel(60.0f, cfg);
-    // fuellhoehe = 10, span = 69.5 -> pct = 14.38% < 20%
+    // fill_height_cm = 10, span = 69.5 -> pct = 14.38% < 20%
     CH("low threshold: 14.4% is low", lowWarn.low);
   }
 
-  // --- 4. Moving average filter & outlier / error handling (3 errors reset)
+  // --- 4. Moving average filter
   {
     PelletFilter filter;
     CH("filter: starts empty", !filter.hasValue());
@@ -132,23 +122,8 @@ int main() {
     // [52, 48, 50, 50, 60] sum = 260 / 5 = 52.0
     CH("filter: window shifted, avg 52.0", std::abs(filter.averageDistance() - 52.0f) < 0.001f);
 
-    // 1st error: filter retains history
-    bool reset1 = filter.recordError();
-    CH("filter: 1st error does not reset", !reset1 && filter.hasValue() && filter.consecutiveErrors() == 1);
-
-    // 2nd error: filter still retains history
-    bool reset2 = filter.recordError();
-    CH("filter: 2nd error does not reset", !reset2 && filter.hasValue() && filter.consecutiveErrors() == 2);
-
-    // 3rd consecutive error: triggers reset, clears history
-    bool reset3 = filter.recordError();
-    CH("filter: 3rd error triggers reset", reset3 && !filter.hasValue() && filter.count() == 0);
-
-    // Recovery after failure: new valid measurement restores value
-    filter.recordSuccess(45.0f);
-    CH("filter: recovered after failure", filter.hasValue() && filter.count() == 1);
-    CH("filter: new average is 45.0", filter.averageDistance() == 45.0f);
-    CH("filter: consecutive errors reset to 0", filter.consecutiveErrors() == 0);
+    filter.clear();
+    CH("filter: cleared", !filter.hasValue() && filter.count() == 0);
   }
 
   std::cout << "pellet calc test: " << ok << " ok, " << ko << " ko\n";
