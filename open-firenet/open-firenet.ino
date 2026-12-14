@@ -12,7 +12,6 @@
 // USB : VID 0x303A / PID 0x819A.
 
 #include <mutex>
-#include <math.h>
 #include <Arduino.h>
 #include <WiFi.h>
 #include "firenet_network.h"
@@ -32,7 +31,6 @@
 #include "firenet_api.h"
 #include "firenet_web_guard.h"
 #include "firenet_crash.h"
-#include "firenet_hcsr04.h"
 #include "esp_core_dump.h"   // summary of the last crash, left in flash by the chip
 #include "esp_app_desc.h"
 #include "firenet_mac.h"
@@ -94,84 +92,6 @@ static String g_otaHash;                  // SHA-256 of the update password, emp
 // dropping. The setting goes through the Wi-Fi library, which applies its own value when the station starts.
 static bool g_wifiPowerSaving = true;
 struct MqttCommand { std::string topic, payload; };
-
-using firenet::Hcsr04Config;
-struct Hcsr04Reading {
-  bool valid = false, alert = false;
-  float distanceCm = 0, heightCm = 0;
-  int fillPercent = 0;
-};
-static Hcsr04Config g_hcsr04Cfg;
-static Hcsr04Reading g_hcsr04Reading;
-static portMUX_TYPE g_hcsr04Mux = portMUX_INITIALIZER_UNLOCKED;
-static bool g_hcsr04TaskStarted = false;
-
-static constexpr char HCSR04_PIN_OWNER[] = "hcsr04";
-static std::mutex g_hcsr04Gpio;
-
-static bool hcsr04PinsAvailable(const Hcsr04Config& cfg) {
-  if (cfg.triggerPin == cfg.echoPin) return false;
-  const auto& pins = g_extMgr.pinRegistry();
-  for (int pin : {cfg.triggerPin, cfg.echoPin}) {
-    const char* owner = pins.getOwner(pin);
-    if (!pins.isAvailable(pin) && (!owner || strcmp(owner, HCSR04_PIN_OWNER) != 0)) return false;
-  }
-  return true;
-}
-
-// The loop owns the pin registry. Wait for any in-flight measurement before releasing its GPIOs.
-static void applyHcsr04Config(const Hcsr04Config& cfg) {
-  std::lock_guard<std::mutex> lock(g_hcsr04Gpio);
-  auto& pins = g_extMgr.pinRegistry();
-  if (g_hcsr04Cfg.enabled) {
-    pinMode(g_hcsr04Cfg.triggerPin, INPUT);
-    pins.releaseByOwner(HCSR04_PIN_OWNER);
-  }
-  if (cfg.enabled) {
-    pins.reserve(cfg.triggerPin, HCSR04_PIN_OWNER);
-    pins.reserve(cfg.echoPin, HCSR04_PIN_OWNER);
-    pinMode(cfg.triggerPin, OUTPUT);
-    digitalWrite(cfg.triggerPin, LOW);
-    pinMode(cfg.echoPin, INPUT);
-  }
-  portENTER_CRITICAL(&g_hcsr04Mux);
-  g_hcsr04Cfg = cfg;
-  g_hcsr04Reading = Hcsr04Reading{};
-  portEXIT_CRITICAL(&g_hcsr04Mux);
-}
-
-static void hcsr04Measure() {
-  std::lock_guard<std::mutex> lock(g_hcsr04Gpio);
-  const Hcsr04Config& cfg = g_hcsr04Cfg;
-  if (!cfg.enabled) return;
-
-  digitalWrite(cfg.triggerPin, LOW);
-  delayMicroseconds(2);
-  digitalWrite(cfg.triggerPin, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(cfg.triggerPin, LOW);
-  const unsigned long duration = pulseIn(cfg.echoPin, HIGH, 30000UL);
-  Hcsr04Reading reading;
-  const float distance = duration ? duration / 58.0f : 0.0f;
-  if (distance >= firenet::HCSR04_MIN_DISTANCE_CM && distance <= firenet::HCSR04_MAX_DISTANCE_CM) {
-    reading.valid = true;
-    reading.distanceCm = distance;
-    reading.heightCm = constrain((float)cfg.maxHeightCm - distance,
-                                 (float)cfg.minHeightCm, (float)cfg.maxHeightCm);
-    reading.fillPercent = firenet::hcsr04FillPercent(distance, cfg.fullDistanceCm, cfg.maxHeightCm);
-    reading.alert = reading.heightCm <= cfg.alertHeightCm;
-  }
-  portENTER_CRITICAL(&g_hcsr04Mux);
-  g_hcsr04Reading = reading;
-  portEXIT_CRITICAL(&g_hcsr04Mux);
-}
-
-static void hcsr04Task(void*) {
-  for (;;) {
-    hcsr04Measure();
-    vTaskDelay(pdMS_TO_TICKS(1000));
-  }
-}
 
 // Avec CDCOnBoot=default (désactivé), le core ne démarre pas l'USB de lui-même :
 // on instancie le CDC et on fixe VID/PID AVANT USB.begin(). Serial = UART0 (debug).
@@ -436,22 +356,6 @@ static String jsonStoveSections() {
   if (itAF != m.sensors.end()) snprintf(airFlapsS, sizeof airFlapsS, "%.1f", itAF->second / 10.0f);
   auto itAT = m.sensors.find("airFlapsTarget");
   if (itAT != m.sensors.end()) snprintf(airFlapsTgtS, sizeof airFlapsTgtS, "%.1f", itAT->second / 10.0f);
-  Hcsr04Config hcsrCfg;
-  Hcsr04Reading hcsrReading;
-  portENTER_CRITICAL(&g_hcsr04Mux);
-  hcsrCfg = g_hcsr04Cfg;
-  hcsrReading = g_hcsr04Reading;
-  portEXIT_CRITICAL(&g_hcsr04Mux);
-  char hcsrFields[112] = "";
-  if (hcsrCfg.enabled) {
-    char hcsrPercent[5] = "null";
-    if (hcsrReading.valid) snprintf(hcsrPercent, sizeof hcsrPercent, "%d", hcsrReading.fillPercent);
-    snprintf(hcsrFields, sizeof hcsrFields,
-             ",\"hopper_enabled\":true,\"hopper_valid\":%s,\"hopper_fill_percent\":%s,\"hopper_low_level\":%s",
-             hcsrReading.valid ? "true" : "false",
-             hcsrPercent,
-             hcsrReading.alert ? "true" : "false");
-  }
   // Without a RIKA room sensor the stove reports the constant 1024 (0x400) as room temperature (read in the 2.27
   // disassembly: record 0 is set to 0x400 when no sensor is present); publish null instead of 102.4 °C.
   bool roomSensor = (rTemp != 1024);
@@ -516,7 +420,7 @@ static String jsonStoveSections() {
   char roomTempS[16] = "null";
   if (roomSensor) snprintf(roomTempS, sizeof roomTempS, "%.1f", rTempF);
 
-  char buf[1720];
+  char buf[1600];
   snprintf(buf, sizeof(buf),
     "\"stove\":{"
       "\"state\":\"%s\","
@@ -551,7 +455,7 @@ static String jsonStoveSections() {
       "\"air_flaps_target_percent\":%s,"
       "\"external_request\":%s,"
       "\"ignition_count\":%s,"
-      "\"on_off_cycles\":%s%s"
+      "\"on_off_cycles\":%s"
     "},"
     "\"controls\":{"
       "\"on\":%s,"
@@ -581,7 +485,7 @@ static String jsonStoveSections() {
     errMask, errSub, warnCode,
     modelS, modelNameS, brandS, mbVerS, buildS,
     roomTempS, roomSensor ? "true" : "false", fTempF, bTempF, pTotalS, pHoursS, logMinS, logHoursS, sCountS, idFan, auger, powerNow,
-    airFlapsS, airFlapsTgtS, extReqS, ignCountS, onOffCyclesS, hcsrFields,
+    airFlapsS, airFlapsTgtS, extReqS, ignCountS, onOffCyclesS,
     (curOn == 1) ? "true" : "false",
     modeName, curMode, rTargetF, curStage,
     (htActive == 1) ? "true" : "false", sbTempF,
@@ -1459,94 +1363,6 @@ static void handleWifiPowerSaving() {
     }
   }
   web.send(200, "application/json", String("{\"ok\":true,\"enabled\":") + (g_wifiPowerSaving ? "true" : "false") + "}");
-}
-
-static bool parseHcsr04Int(const std::string& text, int& value) {
-  char* end = nullptr;
-  long parsed = strtol(text.c_str(), &end, 10);
-  if (end == text.c_str() || *end != '\0' || parsed < 0 || parsed > 1000) return false;
-  value = (int)parsed;
-  return true;
-}
-
-static bool parseHcsr04Bool(const std::string& text, bool& value) {
-  if (text == "true" || text == "1" || text == "on") { value = true; return true; }
-  if (text == "false" || text == "0" || text == "off") { value = false; return true; }
-  return false;
-}
-
-// GET/POST /api/hcsr04: saved HC-SR04 configuration and its latest reading.
-static void handleHcsr04() {
-  if (web.method() == HTTP_OPTIONS) { web.send(204); return; }
-  if (web.method() == HTTP_POST) {
-    Hcsr04Config cfg;
-    portENTER_CRITICAL(&g_hcsr04Mux);
-    cfg = g_hcsr04Cfg;
-    portEXIT_CRITICAL(&g_hcsr04Mux);
-    std::vector<std::pair<std::string, std::string>> kv;
-    firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
-    for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
-    for (const auto& p : kv) {
-      String value = p.second.c_str(); value.trim();
-      const std::string text(value.c_str());
-      bool valid = true;
-      if (p.first == "enabled") valid = parseHcsr04Bool(text, cfg.enabled);
-      else if (p.first == "trigger_pin") valid = parseHcsr04Int(text, cfg.triggerPin) && cfg.triggerPin <= 48;
-      else if (p.first == "echo_pin") valid = parseHcsr04Int(text, cfg.echoPin) && cfg.echoPin <= 48;
-      else if (p.first == "min_height_cm") valid = parseHcsr04Int(text, cfg.minHeightCm);
-      else if (p.first == "max_height_cm") valid = parseHcsr04Int(text, cfg.maxHeightCm);
-      else if (p.first == "alert_height_cm") valid = parseHcsr04Int(text, cfg.alertHeightCm);
-      else if (p.first == "full_distance_cm") valid = parseHcsr04Int(text, cfg.fullDistanceCm);
-      if (!valid) {
-        web.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid parameter value\"}");
-        return;
-      }
-    }
-    if (cfg.enabled && !g_hcsr04TaskStarted) {
-      web.send(503, "application/json", "{\"ok\":false,\"error\":\"measurement task unavailable\"}");
-      return;
-    }
-    if (cfg.enabled && !hcsr04PinsAvailable(cfg)) {
-      web.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid or conflicting GPIO; use distinct, available ESP32-S3 pins\"}");
-      return;
-    }
-    if (!firenet::hcsr04ValidCalibration(cfg)) {
-      web.send(400, "application/json", "{\"ok\":false,\"error\":\"heights must satisfy min < max, min <= alert <= max, and 2 <= full distance < max <= 400 cm\"}");
-      return;
-    }
-
-    char serialized[48];
-    if (!firenet::hcsr04SerializeConfig(cfg, serialized, sizeof(serialized))) {
-      web.send(500, "application/json", "{\"ok\":false,\"error\":\"configuration could not be serialized\"}");
-      return;
-    }
-    prefs.begin("firenet", false);
-    const bool saved = prefs.getString("hcsr_cfg", "") == serialized || prefs.putString("hcsr_cfg", serialized) != 0;
-    prefs.end();
-    if (!saved) {
-      web.send(500, "application/json", "{\"ok\":false,\"error\":\"configuration could not be saved\"}");
-      return;
-    }
-    applyHcsr04Config(cfg);
-  }
-
-  Hcsr04Config cfg;
-  Hcsr04Reading reading;
-  portENTER_CRITICAL(&g_hcsr04Mux);
-  cfg = g_hcsr04Cfg;
-  reading = g_hcsr04Reading;
-  portEXIT_CRITICAL(&g_hcsr04Mux);
-  String json = String("{\"ok\":true,\"task_ready\":") + (g_hcsr04TaskStarted ? "true" : "false")
-    + ",\"enabled\":" + (cfg.enabled ? "true" : "false")
-    + ",\"trigger_pin\":" + cfg.triggerPin + ",\"echo_pin\":" + cfg.echoPin
-    + ",\"min_height_cm\":" + cfg.minHeightCm + ",\"max_height_cm\":" + cfg.maxHeightCm
-    + ",\"alert_height_cm\":" + cfg.alertHeightCm + ",\"full_distance_cm\":" + cfg.fullDistanceCm
-    + ",\"valid\":" + (reading.valid ? "true" : "false")
-    + ",\"distance_cm\":" + (reading.valid ? String(reading.distanceCm, 1) : String("null"))
-    + ",\"height_cm\":" + (reading.valid ? String(reading.heightCm, 1) : String("null"))
-    + ",\"fill_percent\":" + (reading.valid ? String(reading.fillPercent) : String("null"))
-    + ",\"alert\":" + (reading.alert ? "true" : "false") + "}";
-  web.send(200, "application/json", json);
 }
 
 static void handleAccess() {
@@ -2444,7 +2260,6 @@ void setup() {
   wifiPass = prefs.getString("pass", "");
   g_wifiPowerSaving = prefs.getBool("wifi_ps", true);   // read before the Wi-Fi starts, see applyWifiPowerSaving
   g_dispCfg.fromPrefs(prefs.getString("disp_cfg", "").c_str());   // screens of the small display
-  String hcsr04Saved = prefs.getString("hcsr_cfg", "");
   prefs.end();
 
   if (firenet::ethernetEnabled) {
@@ -2529,7 +2344,6 @@ void setup() {
   web.on("/api/mqtt", handleMqtt);
   web.on("/api/access", handleAccess);
   web.on("/api/wifi_power_saving", handleWifiPowerSaving);
-  web.on("/api/hcsr04", handleHcsr04);
   web.on("/api/log_size", handleLogSize);
   web.on("/api/display", handleDisplay);
   web.on("/api/ethernet", handleEthernet);
@@ -2572,23 +2386,6 @@ void setup() {
 #endif
   g_extMgr.loadFromNvs(prefs);
   g_extMgr.begin(millis());
-
-  if (!hcsr04Saved.isEmpty()) {
-    Hcsr04Config saved;
-    if (firenet::hcsr04ParseConfig(hcsr04Saved.c_str(), saved) &&
-        (!saved.enabled || hcsr04PinsAvailable(saved))) {
-      applyHcsr04Config(saved);
-    } else {
-      DBG.println("[hcsr04] invalid saved configuration; using defaults");
-    }
-  }
-  g_hcsr04TaskStarted = xTaskCreatePinnedToCore(hcsr04Task, "hcsr04", 3072, nullptr, 1, nullptr, 0) == pdPASS;
-  if (!g_hcsr04TaskStarted) {
-    Hcsr04Config disabled = g_hcsr04Cfg;
-    disabled.enabled = false;
-    applyHcsr04Config(disabled);
-    DBG.println("[hcsr04] could not start measurement task");
-  }
 }
 
 

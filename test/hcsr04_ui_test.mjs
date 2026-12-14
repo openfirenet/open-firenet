@@ -2,51 +2,43 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const html = fs.readFileSync(new URL('../open-firenet/web/index.html', import.meta.url), 'utf8');
-const start = html.indexOf('function renderHopperReading(');
-const end = html.indexOf('let _hcsrSaveTimer', start);
-assert(start >= 0 && end > start);
+const statusStart = html.indexOf('function extStatusText(');
+const statusEnd = html.indexOf('function renderExtensionsList(', statusStart);
+const start = html.indexOf('function renderExtensionDashboard(');
+const end = html.indexOf('\napplyLang();', start);
+assert(statusStart >= 0 && statusEnd > statusStart && start >= 0 && end > start);
+const host = { innerHTML: '' };
+const status = { textContent: '' };
+const document = { getElementById: id => ({ extDashboardCards: host, extStatus_hcsr04: status }[id]) };
+const render = new Function(
+  'document', 'I18N', 'curLang', '_extMeta', 'escHtml',
+  html.slice(statusStart, statusEnd) + html.slice(start, end) + '\nreturn renderExtensionDashboard;'
+)(document, { en: { extOk: 'OK', extNoEcho: 'No valid echo' } }, 'en', { extensions: [{
+  id: 'hcsr04', name: 'HC-SR04 Hopper Level', values: [
+    { key: 'fill_percent', label: 'Fill', unit: '%' },
+    { key: 'low_level', label: 'Low pellet level', is_binary: true }
+  ]
+}] }, String);
 
-const nodes = Object.fromEntries(
-  ['hopperCard', 'hopperPercent', 'hopperBar', 'hopperStatus', 'hcsrReading'].map(id => [
-    id, { textContent: '', style: {}, classList: { toggle(name, enabled) { this[name] = enabled; } } }
-  ])
-);
-const messages = { hcsrAlertActive: 'Low level', hcsrUnavailable: 'Reading unavailable', netError: 'Network error' };
-let reading = { task_ready: true, enabled: true, valid: true, fill_percent: 0, alert: true };
-let offline = false;
-const load = new Function(
-  'fetch', 'document', 'I18N', 'curLang', 'renderCards',
-  html.slice(start, end) + '\nreturn loadHcsr04;'
-)(async () => {
-  if (offline) throw new Error('offline');
-  return { ok: true, json: async () => reading };
-}, { getElementById: id => nodes[id] }, { en: messages }, 'en', () => {});
+const hopper = { enabled: true, running: true, status: 'ok', values: { fill_percent: 0, low_level: true } };
+const state = { extensions: { hcsr04: hopper } };
+render(state);
+assert.match(host.innerHTML, /Fill: <b>0\.0<\/b>/);
+assert.match(host.innerHTML, /Low pellet level/);
 
-await load(false);
-assert.equal(nodes.hopperPercent.textContent, '0');
-assert.equal(nodes.hopperBar.style.width, '0%');
-assert.equal(nodes.hopperStatus.textContent, messages.hcsrAlertActive);
+hopper.status = 'no valid echo';
+hopper.values = { fill_percent: null, low_level: null };
+render(state);
+assert.equal(status.textContent, '(No valid echo)');
+assert.match(host.innerHTML, /Fill: <b>--<\/b>/);
+assert.doesNotMatch(host.innerHTML, /Low pellet level/);
 
-reading = { ...reading, fill_percent: 75, alert: false };
-await load(false);
-assert.equal(nodes.hopperPercent.textContent, '75');
-assert.equal(nodes.hopperStatus.textContent, '');
+hopper.status = 'ok';
+hopper.values = { fill_percent: 100, low_level: false };
+render(state);
+assert.match(host.innerHTML, /Fill: <b>100\.0<\/b>/);
+assert.doesNotMatch(host.innerHTML, /Low pellet level/);
 
-offline = true;
-await load(false);
-assert.equal(nodes.hopperPercent.textContent, '--');
-assert.equal(nodes.hopperBar.style.width, '0%');
-assert.equal(nodes.hopperStatus.textContent, messages.netError);
-
-offline = false;
-reading = { ...reading, valid: false, fill_percent: null };
-await load(false);
-assert.equal(nodes.hopperPercent.textContent, '--');
-assert.equal(nodes.hopperStatus.textContent, messages.hcsrUnavailable);
-
-reading = { ...reading, valid: true, fill_percent: 100 };
-await load(false);
-assert.equal(nodes.hopperPercent.textContent, '100');
-assert.equal(nodes.hopperStatus.textContent, '');
-
-console.log('HC-SR04 UI tests passed');
+render({});
+assert.equal(host.innerHTML, '');
+console.log('HC-SR04 extension dashboard tests passed');

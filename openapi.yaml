@@ -89,7 +89,8 @@ paths:
         Either the I2C pins (`sda` and `scl`; refused while an I2C extension is enabled; `-1` for both clears them), or
         one extension (`id`, optional `enabled`, and any of its declared settings by key). Settings are checked against
         their type and range and merged into the current ones; an unknown key or a bad value is refused and nothing
-        changes. JSON body or form fields.
+        changes. JSON body or form fields. For the HC-SR04 (`id: hcsr04`), the full distance (`full_dist_cm`)
+        must be at least 2 cm and strictly less than the empty distance (`max_height_cm`).
       requestBody:
         required: true
         content:
@@ -439,47 +440,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WifiPowerSaving" }
-  /api/hcsr04:
-    get:
-      tags: [Bridge]
-      summary: HC-SR04 configuration and latest level reading
-      description: "When enabled, the bridge measures the sensor-to-surface distance about once a second. `height_cm` is `max_height_cm - distance_cm`, clamped to the configured minimum and maximum. The fill percentage is calibrated between `max_height_cm` (sensor-to-bottom distance when empty) and `full_distance_cm` (sensor-to-pellets distance when full). An alert is raised when the resulting height is at or below `alert_height_cm`."
-      responses:
-        "200":
-          description: Configuration and latest reading
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Hcsr04" }
-    post:
-      tags: [Bridge]
-      summary: Configure or enable the HC-SR04
-      description: "Saved in flash and applied immediately. When enabled, GPIOs must be distinct, available ESP32-S3 pins. Height values are in cm, with min < max, min <= alert <= max, and 2 <= full_distance_cm < max_height_cm <= 400."
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                enabled: { type: boolean }
-                trigger_pin: { type: integer, minimum: 0, maximum: 48 }
-                echo_pin: { type: integer, minimum: 0, maximum: 48 }
-                min_height_cm: { type: integer, minimum: 0, maximum: 399 }
-                max_height_cm: { type: integer, minimum: 3, maximum: 400 }
-                full_distance_cm: { type: integer, minimum: 2, maximum: 399, description: "Sensor-to-pellets distance when the hopper is full" }
-                alert_height_cm: { type: integer, minimum: 0, maximum: 400 }
-      responses:
-        "200":
-          description: Configuration as saved, with the latest reading
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Hcsr04" }
-        "400":
-          description: Invalid GPIO or height configuration
-        "500":
-          description: Configuration could not be saved
-        "503":
-          description: Measurement task unavailable
   /api/log_size:
     get:
       tags: [Bridge]
@@ -671,23 +631,6 @@ components:
       properties:
         ok: { type: boolean }
         enabled: { type: boolean }
-    Hcsr04:
-      type: object
-      properties:
-        ok: { type: boolean }
-        task_ready: { type: boolean, description: Whether the background measurement task started successfully }
-        enabled: { type: boolean }
-        trigger_pin: { type: integer }
-        echo_pin: { type: integer }
-        min_height_cm: { type: integer }
-        max_height_cm: { type: integer, minimum: 3, maximum: 400 }
-        full_distance_cm: { type: integer, minimum: 2, maximum: 399, description: "Sensor-to-pellets distance when the hopper is full" }
-        alert_height_cm: { type: integer }
-        valid: { type: boolean, description: Whether the latest sensor reading is valid }
-        distance_cm: { type: number, nullable: true, description: Distance from the sensor to the surface }
-        height_cm: { type: number, nullable: true, description: "Computed level height, clamped to the configured range" }
-        fill_percent: { type: integer, nullable: true, minimum: 0, maximum: 100, description: "Rounded percentage calibrated between empty and full distances" }
-        alert: { type: boolean, description: True when the valid height is at or below the alert threshold }
     LogSize:
       type: object
       properties:
@@ -749,7 +692,7 @@ components:
         controls: { $ref: "#/components/schemas/ControlsState" }
         extensions:
           type: object
-          description: Registered extensions keyed by id
+          description: "Registered extensions keyed by id. HC-SR04 values are distance_cm, height_cm, fill_percent and low_level under hcsr04.values."
           additionalProperties:
             type: object
             properties:
@@ -870,10 +813,6 @@ components:
         external_request: { type: boolean, nullable: true, description: "External request input of the stove (room thermostat or interlock contact), as the stove reports it; null until the stove has sent it" }
         ignition_count: { type: integer, nullable: true, description: "Ignitions in the stove's life (its Info menu); null until the stove has sent it" }
         on_off_cycles: { type: integer, nullable: true, description: "On / off cycles of the stove (its Info menu); null until the stove has sent it" }
-        hopper_enabled: { type: boolean, description: "Present only when the HC-SR04 hopper sensor is enabled" }
-        hopper_valid: { type: boolean, description: "Whether the latest HC-SR04 measurement is valid" }
-        hopper_fill_percent: { type: integer, nullable: true, minimum: 0, maximum: 100, description: "Hopper fill percentage; null until a valid measurement is available" }
-        hopper_low_level: { type: boolean, description: "True when a valid measurement is at or below the configured alert threshold" }
     ControlsState:
       type: object
       description: The current settings

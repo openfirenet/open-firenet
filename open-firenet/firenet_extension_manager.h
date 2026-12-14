@@ -14,6 +14,7 @@
 
 #ifdef ARDUINO
 #include <Preferences.h>
+#include "firenet_hcsr04_extension.h"
 #endif
 
 namespace firenet {
@@ -114,6 +115,7 @@ class ExtensionManager {
     // a request that sets one field leaves the others as they are. Nothing changes when a value is refused.
     std::map<std::string, std::string> merged;
     if (!mergeConfigUnlocked(ext, config, merged, error)) return false;
+    if (!ext->validateConfig(merged, enabled, error)) return false;
 
     if (ext->isRunning()) ext->stop();   // a running extension is restarted with its new settings
     ext_enabled_[id] = enabled;
@@ -376,6 +378,7 @@ class ExtensionManager {
 
 #ifdef ARDUINO
   void loadFromNvs(Preferences& prefs) {
+    registerExtension(&hcsr04_);
     std::lock_guard<std::mutex> lock(mutex_);
     prefs.begin("extensions", true);
     int sda = prefs.getInt("i2c_sda", -1);
@@ -399,8 +402,8 @@ class ExtensionManager {
       std::string ns = "ext_" + id;
       if (ns.length() > 15) ns = ns.substr(0, 15);
       prefs.begin(ns.c_str(), true);
+      const bool saved = prefs.isKey("enabled");
       bool en = prefs.getBool("enabled", false);
-      ext_enabled_[id] = en;
 
       std::map<std::string, std::string> cfg;
       size_t f_count = ext->configFieldCount();
@@ -410,8 +413,10 @@ class ExtensionManager {
         String val = prefs.getString(k, fields[f].default_val);
         cfg[k] = val.c_str();
       }
-      ext_configs_[id] = cfg;
       prefs.end();
+      if (!saved) ext->loadLegacyConfig(prefs, en, cfg);
+      ext_enabled_[id] = en;
+      ext_configs_[id] = cfg;
     }
   }
 
@@ -550,6 +555,9 @@ class ExtensionManager {
 
   mutable std::mutex mutex_;
   PinRegistry pin_registry_;
+#ifdef ARDUINO
+  Hcsr04Extension hcsr04_{pin_registry_};
+#endif
   I2CBus i2c_bus_;
   int i2c_sda_ = -1;
   int i2c_scl_ = -1;

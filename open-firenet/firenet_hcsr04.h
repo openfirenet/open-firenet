@@ -47,11 +47,19 @@ inline bool hcsr04ParseConfig(const char* serialized, Hcsr04Config& cfg) {
   return hcsr04ValidCalibration(cfg);
 }
 
-inline bool hcsr04SerializeConfig(const Hcsr04Config& cfg, char* output, size_t outputSize) {
-  const int written = snprintf(output, outputSize, "%d,%d,%d,%d,%d,%d,%d", cfg.enabled ? 1 : 0,
-                               cfg.triggerPin, cfg.echoPin, cfg.minHeightCm, cfg.maxHeightCm,
-                               cfg.alertHeightCm, cfg.fullDistanceCm);
-  return written >= 0 && (size_t)written < outputSize;
+struct Hcsr04Reading {
+  bool valid = false;
+  float distanceCm = 0, heightCm = 0;
+  int fillPercent = 0;
+  bool lowLevel = false;
+};
+
+inline Hcsr04Reading hcsr04ReadingFromPulse(unsigned long duration, const Hcsr04Config& cfg) {
+  const float distance = duration / 58.0f;
+  if (distance < HCSR04_MIN_DISTANCE_CM || distance > HCSR04_MAX_DISTANCE_CM) return {};
+  const float height = fminf(cfg.maxHeightCm, fmaxf(cfg.minHeightCm, cfg.maxHeightCm - distance));
+  return {true, distance, height, hcsr04FillPercent(distance, cfg.fullDistanceCm, cfg.maxHeightCm),
+          height <= cfg.alertHeightCm};
 }
 
 }  // namespace firenet
