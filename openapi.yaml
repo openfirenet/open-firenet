@@ -453,7 +453,7 @@ paths:
     post:
       tags: [Bridge]
       summary: Configure or enable the HC-SR04
-      description: "Saved in flash and applied immediately. When enabled, GPIOs must be distinct, available ESP32-S3 pins. Height values are in cm, with min <= alert <= max <= 400 and full_distance_cm < max_height_cm."
+      description: "Saved in flash and applied immediately. When enabled, GPIOs must be distinct, available ESP32-S3 pins. Height values are in cm, with min < max, min <= alert <= max, and 2 <= full_distance_cm < max_height_cm <= 400."
       requestBody:
         required: true
         content:
@@ -465,8 +465,8 @@ paths:
                 trigger_pin: { type: integer, minimum: 0, maximum: 48 }
                 echo_pin: { type: integer, minimum: 0, maximum: 48 }
                 min_height_cm: { type: integer, minimum: 0, maximum: 399 }
-                max_height_cm: { type: integer, minimum: 1, maximum: 400 }
-                full_distance_cm: { type: integer, minimum: 0, maximum: 399, description: "Sensor-to-pellets distance when the hopper is full" }
+                max_height_cm: { type: integer, minimum: 3, maximum: 400 }
+                full_distance_cm: { type: integer, minimum: 2, maximum: 399, description: "Sensor-to-pellets distance when the hopper is full" }
                 alert_height_cm: { type: integer, minimum: 0, maximum: 400 }
       responses:
         "200":
@@ -680,8 +680,8 @@ components:
         trigger_pin: { type: integer }
         echo_pin: { type: integer }
         min_height_cm: { type: integer }
-        max_height_cm: { type: integer }
-        full_distance_cm: { type: integer, description: "Sensor-to-pellets distance when the hopper is full" }
+        max_height_cm: { type: integer, minimum: 3, maximum: 400 }
+        full_distance_cm: { type: integer, minimum: 2, maximum: 399, description: "Sensor-to-pellets distance when the hopper is full" }
         alert_height_cm: { type: integer }
         valid: { type: boolean, description: Whether the latest sensor reading is valid }
         distance_cm: { type: number, nullable: true, description: Distance from the sensor to the surface }

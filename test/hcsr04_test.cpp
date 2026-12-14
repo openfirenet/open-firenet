@@ -34,7 +34,15 @@ int main() {
   checkInt("full distance survives persistence", restored.fullDistanceCm, 5);
   check("old configuration remains readable", firenet::hcsr04ParseConfig("1,16,17,0,60,10", restored), true);
   checkInt("old configuration gets compatible full distance", restored.fullDistanceCm, 2);
+  check("old full distance of 1 cm can be migrated", firenet::hcsr04ParseConfig("1,16,17,0,60,10,1", restored), true);
+  checkInt("old full distance is raised to measurable minimum", restored.fullDistanceCm, 2);
+  check("empty distance of 2 cm leaves no measurable range", firenet::hcsr04ParseConfig("1,16,17,0,2,1,1", restored), false);
   check("full distance cannot equal empty distance", firenet::hcsr04ParseConfig("1,16,17,0,60,10,60", restored), false);
+
+  config.fullDistanceCm = 1;
+  check("new calibration rejects full distance below 2 cm", firenet::hcsr04ValidCalibration(config), false);
+  config.fullDistanceCm = 2;
+  check("new calibration accepts the 2 cm minimum", firenet::hcsr04ValidCalibration(config), true);
 
   if (failures) return 1;
   puts("HC-SR04 calibration tests passed");

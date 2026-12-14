@@ -153,7 +153,7 @@ static void hcsr04Measure() {
   const unsigned long duration = pulseIn(cfg.echoPin, HIGH, 30000UL);
   Hcsr04Reading reading;
   const float distance = duration ? duration / 58.0f : 0.0f;
-  if (distance >= 2.0f && distance <= 400.0f) {
+  if (distance >= firenet::HCSR04_MIN_DISTANCE_CM && distance <= firenet::HCSR04_MAX_DISTANCE_CM) {
     reading.valid = true;
     reading.distanceCm = distance;
     reading.heightCm = constrain((float)cfg.maxHeightCm - distance,
@@ -1510,10 +1510,8 @@ static void handleHcsr04() {
       web.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid or conflicting GPIO; use distinct, available ESP32-S3 pins\"}");
       return;
     }
-    if (cfg.minHeightCm >= cfg.maxHeightCm || cfg.maxHeightCm > 400 ||
-        cfg.fullDistanceCm >= cfg.maxHeightCm ||
-        cfg.alertHeightCm < cfg.minHeightCm || cfg.alertHeightCm > cfg.maxHeightCm) {
-      web.send(400, "application/json", "{\"ok\":false,\"error\":\"heights must satisfy min <= alert <= max <= 400 cm and full distance < max\"}");
+    if (!firenet::hcsr04ValidCalibration(cfg)) {
+      web.send(400, "application/json", "{\"ok\":false,\"error\":\"heights must satisfy min < max, min <= alert <= max, and 2 <= full distance < max <= 400 cm\"}");
       return;
     }
 

@@ -317,6 +317,8 @@ main:has(#page-stove.active) { max-width: var(--stove-max, 960px); }
 }
 .progress-fill { height: 100%; background: linear-gradient(90deg, var(--amber), var(--green)); transition: width 0.5s; }
 .progress-fill.low { background: var(--amber); }
+.hopper-status { color: var(--amber); font-size: 0.8rem; }
+.hopper-status:empty { display: none; }
 main.no-data #cardsLines .card, main.no-data .control-deck, main.no-data #powerBtn { opacity: 0.35; pointer-events: none; }
 
 /* Control Deck */
@@ -898,6 +900,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
         <span id="hopperPercent">--</span><span class="unit">%</span>
       </div>
       <div class="progress-bar"><div class="progress-fill" id="hopperBar" style="width:0%"></div></div>
+      <div id="hopperStatus" class="hopper-status" role="status"></div>
     </div>
 
     <div id="extDashboardCards" style="display:contents"></div>
@@ -1556,11 +1559,11 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
         </label>
         <label style="flex:1;min-width:120px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">
           <span id="lblHcsrMax">Hauteur maximale (cm)</span>
-          <input class="input-text" id="hcsrMax" type="number" min="1" max="400" step="1">
+          <input class="input-text" id="hcsrMax" type="number" min="3" max="400" step="1" required>
         </label>
         <label style="flex:1;min-width:120px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">
           <span id="lblHcsrFullDistance">Distance à pleine charge (cm)</span>
-          <input class="input-text" id="hcsrFullDistance" type="number" min="0" max="399" step="1">
+          <input class="input-text" id="hcsrFullDistance" type="number" min="2" max="399" step="1" required>
         </label>
         <label style="flex:1;min-width:120px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">
           <span id="lblHcsrAlert">Seuil d'alerte (cm)</span>
@@ -1975,6 +1978,7 @@ const I18N = {
     hcsrWaiting: "En attente de mesure…",
     hcsrDisabled: "Capteur désactivé",
     hcsrNoEcho: "Aucune mesure valide (vérifiez le capteur et son câblage)",
+    hcsrUnavailable: "Mesure indisponible",
     hcsrLevel: "Hauteur",
     hcsrDistance: "Distance",
     hcsrAlertActive: "Alerte : seuil atteint",
@@ -2385,6 +2389,7 @@ const I18N = {
     hcsrWaiting: "Waiting for a measurement…",
     hcsrDisabled: "Sensor disabled",
     hcsrNoEcho: "No valid measurement (check the sensor and wiring)",
+    hcsrUnavailable: "Reading unavailable",
     hcsrLevel: "Height",
     hcsrDistance: "Distance",
     hcsrAlertActive: "Alert: threshold reached",
@@ -2803,6 +2808,7 @@ const I18N = {
     "hcsrWaiting": "In attesa di una misura…",
     "hcsrDisabled": "Sensore disattivato",
     "hcsrNoEcho": "Nessuna misura valida (controllare sensore e cablaggio)",
+    "hcsrUnavailable": "Misura non disponibile",
     "hcsrLevel": "Altezza",
     "hcsrDistance": "Distanza",
     "hcsrAlertActive": "Allarme: soglia raggiunta",
@@ -3265,6 +3271,7 @@ const I18N = {
     hcsrWaiting: "Warte auf Messung…",
     hcsrDisabled: "Sensor deaktiviert",
     hcsrNoEcho: "Keine gültige Messung (Sensor und Verkabelung prüfen)",
+    hcsrUnavailable: "Messwert nicht verfügbar",
     hcsrLevel: "Höhe",
     hcsrDistance: "Abstand",
     hcsrAlertActive: "Alarm: Schwelle erreicht",
@@ -3675,6 +3682,7 @@ const I18N = {
     hcsrWaiting: "Esperando una medición…",
     hcsrDisabled: "Sensor desactivado",
     hcsrNoEcho: "Sin medición válida (compruebe el sensor y el cableado)",
+    hcsrUnavailable: "Medición no disponible",
     hcsrLevel: "Altura",
     hcsrDistance: "Distancia",
     hcsrAlertActive: "Alerta: umbral alcanzado",
@@ -4413,29 +4421,36 @@ async function loadLogSize() {
     sel.value = String(d.kb);
   } catch (e) { /* the page keeps working without it */ }
 }
-async function loadHcsr04(fill) {
-  const t = I18N[curLang] || I18N.en, status = document.getElementById('hcsrReading');
+function renderHopperReading(data, t) {
   const card = document.getElementById('hopperCard'), percent = document.getElementById('hopperPercent');
-  const bar = document.getElementById('hopperBar');
-  try {
-    const r = await fetch('/api/hcsr04');
-    if (!r.ok) throw new Error(r.status);
-    const d = await r.json();
-    const display = d.enabled ? '' : 'none';
+  const bar = document.getElementById('hopperBar'), status = document.getElementById('hopperStatus');
+  const available = data?.enabled && data.valid && Number.isFinite(data.fill_percent);
+  const charge = available ? Math.max(0, Math.min(100, data.fill_percent)) : 0;
+  const alert = available && data.alert;
+  percent.textContent = available ? String(charge) : '--';
+  bar.style.width = charge + '%';
+  bar.classList.toggle('low', !!alert);
+  let message = '';
+  if (alert) message = t.hcsrAlertActive;
+  else if (!data) message = t.netError;
+  else if (data.enabled && !available) message = t.hcsrUnavailable;
+  if (status.textContent !== message) status.textContent = message;
+  if (data) {
+    const display = data.enabled ? '' : 'none';
     if (card.style.display !== display) {
       card.style.display = display;
       renderCards();
     }
-    if (d.enabled && d.valid && Number.isFinite(Number(d.fill_percent))) {
-      const charge = Math.max(0, Math.min(100, Number(d.fill_percent)));
-      percent.textContent = String(charge);
-      bar.style.width = charge + '%';
-      bar.classList.toggle('low', !!d.alert);
-    } else {
-      percent.textContent = '--';
-      bar.style.width = '0%';
-      bar.classList.remove('low');
-    }
+  }
+}
+async function loadHcsr04(fill) {
+  const status = document.getElementById('hcsrReading');
+  try {
+    const r = await fetch('/api/hcsr04');
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    const t = I18N[curLang] || I18N.en;
+    renderHopperReading(d, t);
     if (fill) {
       document.getElementById('hcsrEnabled').checked = d.enabled;
       document.getElementById('hcsrTrig').value = d.trigger_pin;
@@ -4459,6 +4474,8 @@ async function loadHcsr04(fill) {
       status.style.color = d.alert ? '#ef4444' : 'var(--green)';
     }
   } catch (e) {
+    const t = I18N[curLang] || I18N.en;
+    renderHopperReading(null, t);
     status.textContent = t.netError;
     status.style.color = 'var(--amber)';
   }
@@ -4466,13 +4483,15 @@ async function loadHcsr04(fill) {
 let _hcsrSaveTimer = null;
 async function saveHcsr04() {
   const t = I18N[curLang] || I18N.en, btn = document.getElementById('btnSaveHcsr');
+  const maxHeight = document.getElementById('hcsrMax'), fullDistance = document.getElementById('hcsrFullDistance');
+  if (!maxHeight.reportValidity() || !fullDistance.reportValidity()) return;
   const body = {
     enabled: document.getElementById('hcsrEnabled').checked,
     trigger_pin: Number(document.getElementById('hcsrTrig').value),
     echo_pin: Number(document.getElementById('hcsrEcho').value),
     min_height_cm: Number(document.getElementById('hcsrMin').value),
-    max_height_cm: Number(document.getElementById('hcsrMax').value),
-    full_distance_cm: Number(document.getElementById('hcsrFullDistance').value),
+    max_height_cm: maxHeight.valueAsNumber,
+    full_distance_cm: fullDistance.valueAsNumber,
     alert_height_cm: Number(document.getElementById('hcsrAlert').value)
   };
   btn.disabled = true;
