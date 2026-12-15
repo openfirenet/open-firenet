@@ -65,6 +65,15 @@ static String g_dispBootBoard = kDefaultBoard; // the choice the running firmwar
 #include "firenet_dummy_extension.h"
 static firenet::DummyExtension g_dummyExt;
 #endif
+
+#ifndef FIRENET_EXT_PELLET
+#define FIRENET_EXT_PELLET 0
+#endif
+#if FIRENET_EXT_PELLET
+#include "pellet_extension.h"
+static firenet::PelletExtension g_pelletExt;
+#endif
+
 static firenet::ExtensionManager g_extMgr;
 
 
@@ -2383,6 +2392,9 @@ void setup() {
   g_extMgr.pinRegistry().reserveBoardEthernet(g_ethBoard.c_str());
 #if FIRENET_EXT_DUMMY
   g_extMgr.registerExtension(&g_dummyExt);
+#endif
+#if FIRENET_EXT_PELLET
+  g_extMgr.registerExtension(&g_pelletExt);
 #endif
   g_extMgr.loadFromNvs(prefs);
   g_extMgr.begin(millis());
