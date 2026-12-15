@@ -1930,18 +1930,7 @@ const I18N = {
     hopperLidBannerTitle: "Trappe du réservoir à pellets ouverte",
     stoveErrorTitle: "Erreur du poêle",
     stoveErrorCode: "Code",
-    stoveErrorPelletsEmpty: "Réservoir de pellets vide",
-    err225NoPellets: "Plus de pellets",
-    err225Lid: "Trappe du réservoir ouverte",
-    err225NotIgnited: "Pas d'allumage",
-    err225Grate: "Grille défectueuse",
-    err225FlameSensor: "Sonde de flamme défectueuse",
-    err225AugerDefect: "Moteur de la vis défectueux",
-    err225AugerBlocked: "Moteur de la vis bloqué",
-    err225FlueFan: "Ventilateur de fumées défectueux",
-    err225LowPressure: "Dépression insuffisante",
-    err225AugerComm: "Pas de communication avec le moteur de la vis",
-    err225Display: "Pas de communication avec l'écran tactile",
+    stoveErrors: { display_communication: "Pas de communication avec l'écran tactile", overheated: "Poêle en surchauffe (limiteur de sécurité)", not_in_position: "Poêle pas en position", flue_fan: "Ventilateur de fumées défectueux", low_pressure: "Dépression insuffisante", pressure_sensor: "Capteur de pression défectueux", air_flaps: "Volets d'air défectueux", insertion_motor: "Moteur d'insertion défectueux", discharge_motor: "Moteur de la vis défectueux", flaps: "Défaut du clapet anti-retour de flamme ou du clapet des fumées", flame_sensor: "Sonde de flamme défectueuse", grate: "Grille défectueuse", lid_or_door_open: "Trappe du réservoir ou porte ouverte", door_open: "Porte ouverte", lid_open: "Trappe du réservoir ouverte", not_ignited: "Pas d'allumage", combustion_sensor: "Sonde de la chambre de combustion défectueuse", room_sensor: "Défaut de la sonde d'ambiance", no_pellets: "Réservoir de pellets vide", air_flaps_communication: "Pas de communication avec les volets d'air", insertion_motor_communication: "Pas de communication avec le moteur d'insertion", discharge_motor_communication: "Pas de communication avec le moteur de la vis", insertion_motor_blocked: "Moteur d'insertion bloqué", discharge_motor_blocked: "Moteur de la vis bloqué" },
     linkHintNoHostTitle: "La clé n'est pas reliée au poêle en USB",
     linkHintNoHostDesc: "Branchez le poêle sur le port USB natif de la carte (marqué « USB », pas « UART » ou « COM »), avec un câble de données, et vérifiez que le poêle est sous tension.",
     linkHintSilentTitle: "Le poêle ne répond pas",
@@ -2318,18 +2307,7 @@ const I18N = {
     hopperLidBannerTitle: "Pellet hopper lid open",
     stoveErrorTitle: "Stove error",
     stoveErrorCode: "Code",
-    stoveErrorPelletsEmpty: "Pellet tank empty",
-    err225NoPellets: "No pellets",
-    err225Lid: "Pellet lid open",
-    err225NotIgnited: "Not ignited",
-    err225Grate: "Grate defect",
-    err225FlameSensor: "Flame sensor defect",
-    err225AugerDefect: "Auger motor defect",
-    err225AugerBlocked: "Auger motor blocked",
-    err225FlueFan: "Flue fan defect",
-    err225LowPressure: "Not enough low pressure",
-    err225AugerComm: "No communication with the auger motor",
-    err225Display: "No communication with the touch display",
+    stoveErrors: { display_communication: "No communication with the touch display", overheated: "Stove overheated (safety limiter)", not_in_position: "Stove not in position", flue_fan: "Flue fan defect", low_pressure: "Not enough low pressure", pressure_sensor: "Pressure sensor defect", air_flaps: "Air flaps defect", insertion_motor: "Insertion motor defect", discharge_motor: "Auger motor defect", flaps: "Burn-back or flue gas flap fault", flame_sensor: "Flame sensor defect", grate: "Grate defect", lid_or_door_open: "Pellet lid or door open", door_open: "Door open", lid_open: "Pellet lid open", not_ignited: "Not ignited", combustion_sensor: "Combustion chamber sensor defect", room_sensor: "Room sensor fault", no_pellets: "Pellet tank empty", air_flaps_communication: "No communication with the air flaps", insertion_motor_communication: "No communication with the insertion motor", discharge_motor_communication: "No communication with the auger motor", insertion_motor_blocked: "Insertion motor blocked", discharge_motor_blocked: "Auger motor blocked" },
     linkHintNoHostTitle: "The bridge is not connected to the stove over USB",
     linkHintNoHostDesc: "Plug the stove into the board's native USB port (labelled \"USB\", not \"UART\" or \"COM\"), with a data cable, and check that the stove is powered.",
     linkHintSilentTitle: "The stove does not answer",
@@ -2726,18 +2704,7 @@ const I18N = {
     "hopperLidBannerTitle": "Coperchio del serbatoio pellet aperto",
     "stoveErrorTitle": "Errore della stufa",
     "stoveErrorCode": "Codice",
-    "stoveErrorPelletsEmpty": "Serbatoio pellet vuoto",
-    "err225NoPellets": "Pellet esauriti",
-    "err225Lid": "Coperchio del serbatoio aperto",
-    "err225NotIgnited": "Mancata accensione",
-    "err225Grate": "Griglia difettosa",
-    "err225FlameSensor": "Sensore di fiamma difettoso",
-    "err225AugerDefect": "Motore della coclea difettoso",
-    "err225AugerBlocked": "Motore della coclea bloccato",
-    "err225FlueFan": "Estrattore fumi difettoso",
-    "err225LowPressure": "Depressione insufficiente",
-    "err225AugerComm": "Nessuna comunicazione con il motore della coclea",
-    "err225Display": "Nessuna comunicazione con il display touch",
+    "stoveErrors": { "display_communication": "Nessuna comunicazione con il display touch", "overheated": "Stufa surriscaldata (limitatore di sicurezza)", "not_in_position": "Stufa non in posizione", "flue_fan": "Estrattore fumi difettoso", "low_pressure": "Depressione insufficiente", "pressure_sensor": "Sensore di pressione difettoso", "air_flaps": "Serrande dell'aria difettose", "insertion_motor": "Motore di inserimento difettoso", "discharge_motor": "Motore della coclea difettoso", "flaps": "Guasto della serranda antiritorno di fiamma o della serranda fumi", "flame_sensor": "Sensore di fiamma difettoso", "grate": "Griglia difettosa", "lid_or_door_open": "Coperchio del serbatoio o porta aperti", "door_open": "Porta aperta", "lid_open": "Coperchio del serbatoio aperto", "not_ignited": "Mancata accensione", "combustion_sensor": "Sensore della camera di combustione difettoso", "room_sensor": "Guasto del sensore ambiente", "no_pellets": "Serbatoio pellet vuoto", "air_flaps_communication": "Nessuna comunicazione con le serrande dell'aria", "insertion_motor_communication": "Nessuna comunicazione con il motore di inserimento", "discharge_motor_communication": "Nessuna comunicazione con il motore della coclea", "insertion_motor_blocked": "Motore di inserimento bloccato", "discharge_motor_blocked": "Motore della coclea bloccato" },
     "linkHintNoHostTitle": "Il bridge non è collegato alla stufa tramite USB",
     "linkHintNoHostDesc": "Collega la stufa alla porta USB nativa della scheda (indicata come \"USB\", non \"UART\" o \"COM\") con un cavo dati e verifica che la stufa sia alimentata.",
     "linkHintSilentTitle": "La stufa non risponde",
@@ -3154,18 +3121,7 @@ const I18N = {
     hopperLidBannerTitle: "Pelletbehälter-Deckel offen",
     stoveErrorTitle: "Ofenfehler",
     stoveErrorCode: "Code",
-    stoveErrorPelletsEmpty: "Pelletbehälter leer",
-    err225NoPellets: "Keine Pellets",
-    err225Lid: "Pelletbehälter-Deckel offen",
-    err225NotIgnited: "Nicht gezündet",
-    err225Grate: "Rost defekt",
-    err225FlameSensor: "Flammfühler defekt",
-    err225AugerDefect: "Schneckenmotor defekt",
-    err225AugerBlocked: "Schneckenmotor blockiert",
-    err225FlueFan: "Rauchsauger defekt",
-    err225LowPressure: "Zu wenig Unterdruck",
-    err225AugerComm: "Keine Kommunikation mit dem Schneckenmotor",
-    err225Display: "Keine Kommunikation mit dem Touch-Display",
+    stoveErrors: { display_communication: "Keine Kommunikation mit dem Touch-Display", overheated: "Ofen überhitzt (Sicherheitsbegrenzer)", not_in_position: "Ofen nicht in Position", flue_fan: "Rauchsauger defekt", low_pressure: "Zu wenig Unterdruck", pressure_sensor: "Drucksensor defekt", air_flaps: "Luftklappen defekt", insertion_motor: "Einschubmotor defekt", discharge_motor: "Schneckenmotor defekt", flaps: "Störung Rückbrandklappe oder Rauchgasklappe", flame_sensor: "Flammfühler defekt", grate: "Rost defekt", lid_or_door_open: "Pelletbehälter-Deckel oder Tür offen", door_open: "Tür offen", lid_open: "Pelletbehälter-Deckel offen", not_ignited: "Nicht gezündet", combustion_sensor: "Brennraumfühler defekt", room_sensor: "Störung Raumfühler", no_pellets: "Pelletbehälter leer", air_flaps_communication: "Keine Kommunikation mit den Luftklappen", insertion_motor_communication: "Keine Kommunikation mit dem Einschubmotor", discharge_motor_communication: "Keine Kommunikation mit dem Schneckenmotor", insertion_motor_blocked: "Einschubmotor blockiert", discharge_motor_blocked: "Schneckenmotor blockiert" },
     linkHintNoHostTitle: "Der Stick ist nicht per USB mit dem Ofen verbunden",
     linkHintNoHostDesc: "Den Ofen an den nativen USB-Anschluss der Platine anschließen (mit „USB“ beschriftet, nicht „UART“ oder „COM“), mit einem Datenkabel, und prüfen, ob der Ofen Strom hat.",
     linkHintSilentTitle: "Der Ofen antwortet nicht",
@@ -3542,18 +3498,7 @@ const I18N = {
     hopperLidBannerTitle: "Tapa del deposito de pellets abierta",
     stoveErrorTitle: "Error de la estufa",
     stoveErrorCode: "Código",
-    stoveErrorPelletsEmpty: "Depósito de pellets vacío",
-    err225NoPellets: "Sin pellets",
-    err225Lid: "Tapa del depósito de pellets abierta",
-    err225NotIgnited: "No se ha encendido",
-    err225Grate: "Parrilla defectuosa",
-    err225FlameSensor: "Sensor de llama defectuoso",
-    err225AugerDefect: "Motor del sinfín defectuoso",
-    err225AugerBlocked: "Motor del sinfín bloqueado",
-    err225FlueFan: "Ventilador de humos defectuoso",
-    err225LowPressure: "Depresión insuficiente",
-    err225AugerComm: "Sin comunicación con el motor del sinfín",
-    err225Display: "Sin comunicación con la pantalla táctil",
+    stoveErrors: { display_communication: "Sin comunicación con la pantalla táctil", overheated: "Estufa sobrecalentada (limitador de seguridad)", not_in_position: "Estufa fuera de posición", flue_fan: "Ventilador de humos defectuoso", low_pressure: "Depresión insuficiente", pressure_sensor: "Sensor de presión defectuoso", air_flaps: "Aletas de aire defectuosas", insertion_motor: "Motor de inserción defectuoso", discharge_motor: "Motor del sinfín defectuoso", flaps: "Fallo de la compuerta antirretorno de llama o de la compuerta de humos", flame_sensor: "Sensor de llama defectuoso", grate: "Parrilla defectuosa", lid_or_door_open: "Tapa del depósito o puerta abierta", door_open: "Puerta abierta", lid_open: "Tapa del depósito de pellets abierta", not_ignited: "No se ha encendido", combustion_sensor: "Sensor de la cámara de combustión defectuoso", room_sensor: "Fallo del sensor de ambiente", no_pellets: "Depósito de pellets vacío", air_flaps_communication: "Sin comunicación con las aletas de aire", insertion_motor_communication: "Sin comunicación con el motor de inserción", discharge_motor_communication: "Sin comunicación con el motor del sinfín", insertion_motor_blocked: "Motor de inserción bloqueado", discharge_motor_blocked: "Motor del sinfín bloqueado" },
     linkHintNoHostTitle: "El pincho no está conectado a la estufa por USB",
     linkHintNoHostDesc: "Conecte la estufa al puerto USB nativo de la placa (etiquetado como \"USB\", no \"UART\" o \"COM\"), con un cable de datos, y verifique que la estufa esté encendida.",
     linkHintSilentTitle: "La estufa no responde",
@@ -5893,22 +5838,29 @@ async function tick() {
       document.getElementById('hopperLidBanner').style.display = (rawS.hopperLidClosed === 0) ? 'flex' : 'none';
     }
 
-    // Stove error: code 1 is "pellet tank empty", the other codes are shown as numbers. A stove with firmware 2.25 or older
-    // (numeric link) has its own bit layout: the bits its code sets are named, with the words of its own text messages.
+    // Stove error: the code is a set of bits, one per fault, named from the highest bit down as the stove does (issue
+    // openfirenet/open-firenet-ha#88; the Home Assistant integration uses the same tables). Firmware 2.26 and later:
+    // read in the 2.27 code, same bits in the 2.28. A stove with firmware 2.25 or older (numeric link) has its own layout.
     const errBanner = document.getElementById('stoveErrorBanner');
     if (errBanner) {
       const errCode = stObj.error_code || 0;
       if (errCode !== 0) {
-        let what = errCode === 1 ? t.stoveErrorPelletsEmpty : t.stoveErrorCode + ' ' + errCode;
-        if (s.numeric_link) {
-          const bits = [[0x1, 'err225NoPellets'], [0x2, 'err225Lid'], [0x8, 'err225NotIgnited'], [0x10, 'err225Grate'],
-            [0x20, 'err225FlameSensor'], [0x40, 'err225AugerDefect'], [0x100, 'err225AugerBlocked'], [0x1000, 'err225FlueFan'],
-            [0x2000, 'err225LowPressure'], [0x8000, 'err225AugerComm'], [0x100000, 'err225Display']];
-          const names = bits.filter(([b]) => errCode & b).map(([, k]) => t[k]);
-          const rest = bits.reduce((r, [b]) => r & ~b, errCode);
-          if (rest) names.push(t.stoveErrorCode + ' ' + errCode);
-          what = names.join(', ');
-        }
+        const bits = s.numeric_link
+          ? [[0x100000, 'display_communication'], [0x40000, 'not_in_position'], [0x20000, 'air_flaps_communication'],
+            [0x10000, 'insertion_motor_communication'], [0x8000, 'discharge_motor_communication'], [0x4000, 'overheated'],
+            [0x2000, 'low_pressure'], [0x1000, 'flue_fan'], [0x800, 'flaps'], [0x400, 'air_flaps'],
+            [0x200, 'insertion_motor_blocked'], [0x100, 'discharge_motor_blocked'], [0x80, 'insertion_motor'],
+            [0x40, 'discharge_motor'], [0x20, 'flame_sensor'], [0x10, 'grate'], [0x8, 'not_ignited'], [0x4, 'door_open'],
+            [0x2, 'lid_open'], [0x1, 'no_pellets']]
+          : [[0x40000, 'display_communication'], [0x20000, 'overheated'], [0x10000, 'not_in_position'], [0x8000, 'flue_fan'],
+            [0x4000, 'low_pressure'], [0x2000, 'pressure_sensor'], [0x1000, 'air_flaps'], [0x800, 'insertion_motor'],
+            [0x400, 'discharge_motor'], [0x200, 'flaps'], [0x100, 'flame_sensor'], [0x80, 'grate'], [0x40, 'lid_or_door_open'],
+            [0x20, 'door_open'], [0x10, 'lid_open'], [0x8, 'not_ignited'], [0x4, 'combustion_sensor'], [0x2, 'room_sensor'],
+            [0x1, 'no_pellets']];
+        const names = bits.filter(([b]) => errCode & b).map(([, k]) => t.stoveErrors[k]);
+        const rest = bits.reduce((r, [b]) => r & ~b, errCode);
+        if (rest) names.push(t.stoveErrorCode + ' ' + errCode);
+        const what = names.join(', ');
         document.getElementById('stoveErrorBannerTitle').textContent = t.stoveErrorTitle + ': ' + what;
         errBanner.style.display = 'flex';
       } else {
