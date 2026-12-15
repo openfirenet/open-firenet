@@ -96,7 +96,7 @@ You do not have to choose: the installer, the firmware update of the bridge's pa
 
 #### Linux
 
-**Requirements:** `arduino-cli`, `esptool`, ESP32 Arduino core 3.x
+**Requirements:** `arduino-cli`, `esptool`, ESP32 Arduino core 3.x, the `VL53L0X` library by Pololu (`arduino-cli lib install VL53L0X`; or build with `-DFIRENET_EXT_PELLET=0` to leave the pellet level sensor out)
 
 ```bash
 chmod +x flash.sh
@@ -199,6 +199,39 @@ The SSID ends at the first `:`; everything after it is the password (so a passwo
 
 ### Small screen (LilyGO T-Dongle-S3, ESP32-S3 Pocket Dongle)
 The firmware can drive the screen of the LilyGO T-Dongle-S3 (160x80) and of the ESP32-S3 Pocket Dongle (0.96", since firmware 5.0): animated logo, then one value per screen. It is **off by default**: other boards may have something else on the pins it uses. Switch it on in **Bridge > Screen** by choosing the board (the page asks twice, then offers to restart the bridge); there you also choose which screens are shown, in which order and for how long. The BOOT button shows the next screen. On one of these boards, an owner who does not want the screen should turn the "Screen on" switch off (`tdongle_off`, `pocket_dongle_off`): the screen is switched off (the T-Dongle-S3's backlight too) and the screen settings are locked. With `none` the firmware leaves the pins alone (on a T-Dongle-S3 the panel then stays lit grey). To change the choice without the page, send `SETDISPLAY:none`, `SETDISPLAY:tdongle`, `SETDISPLAY:tdongle_off`, `SETDISPLAY:pocket_dongle` or `SETDISPLAY:pocket_dongle_off` on the serial port and restart.
+
+---
+
+## Pellet level sensor (VL53L0X)
+
+The bridge can measure the level of pellets in the hopper with a VL53L0X distance sensor (the common purple
+"VL53L0X V2" I2C breakout board, a few euros) mounted above the pellets. It is part of the release firmware and
+**off by default**. Contributed by @eisi484.
+
+**Wiring**: four wires between the breakout board and the ESP32-S3 board.
+
+| Sensor | Bridge |
+|---|---|
+| `VIN` | `3.3V` |
+| `GND` | `GND` |
+| `SDA` | any free GPIO |
+| `SCL` | any free GPIO |
+
+`GPIO1` and `XSHUT` of the sensor stay unconnected. Mount the sensor at the top of the hopper, pointing down at the
+pellets, for example in a small flat housing on the hinge of the lid.
+
+**Setting up**: in **Bridge > Extensions**, enter the two GPIO numbers of the shared I2C bus and save, then enable the
+"Pellet level sensor (VL53L0X)" and set:
+
+- **Tank height**: distance from the sensor to the bottom of the hopper (cm);
+- **Distance when full**: distance from the sensor to the pellets when the hopper is full (cm);
+- **Tank capacity**: pellets in a full hopper (kg);
+- **Low level alert below**: level (%) under which the "Pellet level low" alert is on.
+
+The sensor is read every 10 seconds (average of the last 5 readings). The page shows a card with the distance, the
+level, the pellets left and the alert. The values are in `/api/state` under `extensions.pellet_level.values`,
+described at `/api/extensions`, and are published over MQTT, with Home Assistant discovery when it is ticked. After 5
+failed readings in a row the sensor is shown as faulty and the bridge tries again later.
 
 ---
 

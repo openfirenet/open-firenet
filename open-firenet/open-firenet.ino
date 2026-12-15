@@ -66,8 +66,10 @@ static String g_dispBootBoard = kDefaultBoard; // the choice the running firmwar
 static firenet::DummyExtension g_dummyExt;
 #endif
 
+// The pellet level sensor (VL53L0X) is part of the release builds, off until it is turned on in the Extensions tab.
+// Build with -DFIRENET_EXT_PELLET=0 to leave it out (and do without the VL53L0X library).
 #ifndef FIRENET_EXT_PELLET
-#define FIRENET_EXT_PELLET 0
+#define FIRENET_EXT_PELLET 1
 #endif
 #if FIRENET_EXT_PELLET
 #include "pellet_extension.h"
