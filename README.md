@@ -279,7 +279,7 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
 
 - **Modern glassmorphism UI**: mobile-first, responsive dark theme.
 - **Language selector with flags**: 🇬🇧 English / 🇫🇷 Français / 🇮🇹 Italiano / 🇩🇪 Deutsch / 🇪🇸 Español instant toggle.
-- **Live stove status header**: operational state (Off, Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows a stove error (by name on firmware 2.25, as a number on the others, except "pellet tank empty"), and another one shows when the pellet lid is open.
+- **Live stove status header**: operational state (Off, Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows the stove errors by name (a bit the page does not know is shown as the code), and another one shows when the pellet lid is open.
 - **Your own layout of the Stove page**: *Customize the cards* lets you move every block (the state, each metric card, the controls) by dragging it or with arrows, make it narrower or wider, hide the metric cards, and choose 4 to 8 columns. The page is a list of lines, each with its own columns where blocks stack, so cards can sit beside the controls (which keep at least their usual width). While you arrange, the rest of the page is locked so a stray tap changes nothing. The layout is kept in your browser only: nothing is stored on the bridge.
 - **Control Deck ("Stove Controls")** with segmented navigation:
   - **🔥 Direct Controls**:
