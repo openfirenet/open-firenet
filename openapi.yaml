@@ -90,7 +90,8 @@ paths:
         one extension (`id`, optional `enabled`, and any of its declared settings by key). Settings are checked against
         their type and range and merged into the current ones; an unknown key or a bad value is refused and nothing
         changes. JSON body or form fields. For the HC-SR04 (`id: hcsr04`), the full distance (`full_dist_cm`)
-        must be at least 2 cm and strictly less than the empty distance (`max_height_cm`).
+        must be at least 2 cm and strictly less than the empty distance (`empty_dist_cm`).
+        The low-level threshold (`alert_percent`) is an integer from 0 to 100.
       requestBody:
         required: true
         content:
@@ -692,7 +693,7 @@ components:
         controls: { $ref: "#/components/schemas/ControlsState" }
         extensions:
           type: object
-          description: "Registered extensions keyed by id. HC-SR04 values are distance_cm, height_cm, fill_percent and low_level under hcsr04.values."
+          description: "Registered extensions keyed by id. HC-SR04 values are distance_cm, fill_percent and low_level under hcsr04.values."
           additionalProperties:
             type: object
             properties:

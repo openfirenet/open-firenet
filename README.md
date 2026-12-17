@@ -44,9 +44,9 @@ RIKA stoves use a USB CDC dongle (the "Firenet 2.0" stick) to connect to RIKA's 
 
 The sensor is off by default. In **Key → Extensions**, configure **HC-SR04 Hopper Level** and enable it. Connect TRIG and ECHO to two distinct free GPIOs, with a common ground. Use a level shifter or voltage divider between a 5 V ECHO output and the ESP32-S3. The extension reserves its pins through the same registry as the display, Ethernet and I2C bus.
 
-Set **Distance when empty** to the sensor-to-bottom distance and **Distance when full** to the sensor-to-pellets distance at full capacity. The full distance must be at least 2 cm and less than the empty distance. The height is the empty distance minus the measured distance, clamped to the configured minimum and maximum. The low-level alert is active at or below its configured height.
+Set **Distance when empty** to the sensor-to-bottom distance and **Distance when full** to the sensor-to-pellets distance at full capacity. The full distance must be at least 2 cm and less than the empty distance, which can be up to 400 cm. The fill reading ranges from 0% at the empty distance to 100% at the full distance. The low-level alert is active when the displayed fill is at or below **Low level threshold**, which defaults to 10%.
 
-Configure the extension through `/api/extensions` using ID `hcsr04` and settings `trigger_pin`, `echo_pin`, `max_height_cm`, `full_dist_cm`, `min_height_cm` and `alert_height_cm`. Its `distance_cm`, `height_cm`, `fill_percent` and `low_level` values appear under `extensions.hcsr04.values` in `/api/state` and on MQTT under `<base>/ext/hcsr04/`, with Home Assistant discovery. Without a valid echo the values are `null`.
+Configure the extension through `/api/extensions` using ID `hcsr04` and settings `trigger_pin`, `echo_pin`, `empty_dist_cm`, `full_dist_cm` and `alert_percent`. Its `distance_cm`, `fill_percent` and `low_level` values appear under `extensions.hcsr04.values` in `/api/state` and on MQTT under `<base>/ext/hcsr04/`, with Home Assistant discovery. Without a valid echo the values are `null` in the API.
 
 ### How it connects
 
@@ -254,7 +254,7 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
 
 - **Modern glassmorphism UI**: mobile-first, responsive dark theme.
 - **Language selector with flags**: 🇬🇧 English / 🇫🇷 Français / 🇮🇹 Italiano / 🇩🇪 Deutsch / 🇪🇸 Español instant toggle.
-- **Live stove status header**: operational state (Off, Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows a stove error (by name on firmware 2.25, as a number on the others, except "pellet tank empty"), and another one shows when the pellet lid is open.
+- **Live stove status header**: operational state (Off, Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows the stove errors by name (a bit the page does not know is shown as the code), and another one shows when the pellet lid is open.
 - **Your own layout of the Stove page**: *Customize the cards* lets you move every block (the state, each metric card, the controls) by dragging it or with arrows, make it narrower or wider, hide the metric cards, and choose 4 to 8 columns. The page is a list of lines, each with its own columns where blocks stack, so cards can sit beside the controls (which keep at least their usual width). While you arrange, the rest of the page is locked so a stray tap changes nothing. The layout is kept in your browser only: nothing is stored on the bridge.
 - **Control Deck ("Stove Controls")** with segmented navigation:
   - **🔥 Direct Controls**:

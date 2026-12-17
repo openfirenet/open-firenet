@@ -9,7 +9,6 @@
 
 #ifdef ARDUINO
 #include <Arduino.h>
-#include <Preferences.h>
 #endif
 
 namespace firenet {
@@ -21,15 +20,14 @@ class Hcsr04Extension : public Extension {
 
   const char* id() const override { return "hcsr04"; }
   const char* name() const override { return "HC-SR04 Hopper Level"; }
-  size_t configFieldCount() const override { return 6; }
+  size_t configFieldCount() const override { return 5; }
   const ConfigField* configFields() const override {
     static const ConfigField fields[] = {
       {"trigger_pin", "TRIG GPIO", ConfigField::INT, "16", "", 0, 48},
       {"echo_pin", "ECHO GPIO", ConfigField::INT, "17", "", 0, 48},
-      {"max_height_cm", "Distance when empty", ConfigField::INT, "100", "cm", 3, HCSR04_MAX_DISTANCE_CM},
+      {"empty_dist_cm", "Distance when empty", ConfigField::INT, "100", "cm", 3, HCSR04_MAX_DISTANCE_CM},
       {"full_dist_cm", "Distance when full", ConfigField::INT, "2", "cm", HCSR04_MIN_DISTANCE_CM, HCSR04_MAX_DISTANCE_CM - 1},
-      {"min_height_cm", "Minimum height", ConfigField::INT, "0", "cm", 0, HCSR04_MAX_DISTANCE_CM - 1},
-      {"alert_height_cm", "Low level threshold", ConfigField::INT, "10", "cm", 0, HCSR04_MAX_DISTANCE_CM}
+      {"alert_percent", "Low level threshold", ConfigField::INT, "10", "%", 0, 100}
     };
     return fields;
   }
@@ -38,7 +36,11 @@ class Hcsr04Extension : public Extension {
                       std::string* error) const override {
     const Hcsr04Config cfg = readSettings(settings);
     if (!hcsr04ValidCalibration(cfg)) {
-      if (error) *error = "Use min < max, min <= alert <= max and 2 <= full distance < empty distance <= 400 cm";
+      if (error) *error = "Use 2 cm <= full distance < empty distance <= 400 cm";
+      return false;
+    }
+    if (cfg.alertPercent < 0 || cfg.alertPercent > 100) {
+      if (error) *error = "Low level threshold must be between 0 and 100%";
       return false;
     }
     if (!enabled) return true;
@@ -53,23 +55,6 @@ class Hcsr04Extension : public Extension {
     }
     return true;
   }
-
-#ifdef ARDUINO
-  void loadLegacyConfig(Preferences& prefs, bool& enabled, std::map<std::string, std::string>& settings) override {
-    if (!prefs.begin("firenet", true)) return;
-    const String saved = prefs.getString("hcsr_cfg", "");
-    prefs.end();
-    Hcsr04Config cfg;
-    if (!hcsr04ParseConfig(saved.c_str(), cfg)) return;
-    enabled = cfg.enabled;
-    settings["trigger_pin"] = std::to_string(cfg.triggerPin);
-    settings["echo_pin"] = std::to_string(cfg.echoPin);
-    settings["max_height_cm"] = std::to_string(cfg.maxHeightCm);
-    settings["full_dist_cm"] = std::to_string(cfg.fullDistanceCm);
-    settings["min_height_cm"] = std::to_string(cfg.minHeightCm);
-    settings["alert_height_cm"] = std::to_string(cfg.alertHeightCm);
-  }
-#endif
 
   bool begin(const std::map<std::string, std::string>& settings, I2CBus&, std::string* error) override {
     if (!validateConfig(settings, true, error)) return false;
@@ -138,9 +123,8 @@ class Hcsr04Extension : public Extension {
     portEXIT_CRITICAL(&readingMux_);
     if (!ready) return;
     values_[0].num_val = reading.distanceCm;
-    values_[1].num_val = reading.heightCm;
-    values_[2].num_val = reading.fillPercent;
-    values_[3].bool_val = reading.lowLevel;
+    values_[1].num_val = reading.fillPercent;
+    values_[2].bool_val = reading.lowLevel;
     for (auto& value : values_) value.valid = reading.valid;
     status_ = reading.valid ? "ok" : "no valid echo";
 #endif
@@ -166,10 +150,9 @@ class Hcsr04Extension : public Extension {
     Hcsr04Config cfg;
     cfg.triggerPin = get("trigger_pin", cfg.triggerPin);
     cfg.echoPin = get("echo_pin", cfg.echoPin);
-    cfg.maxHeightCm = get("max_height_cm", cfg.maxHeightCm);
+    cfg.emptyDistanceCm = get("empty_dist_cm", cfg.emptyDistanceCm);
     cfg.fullDistanceCm = get("full_dist_cm", cfg.fullDistanceCm);
-    cfg.minHeightCm = get("min_height_cm", cfg.minHeightCm);
-    cfg.alertHeightCm = get("alert_height_cm", cfg.alertHeightCm);
+    cfg.alertPercent = get("alert_percent", cfg.alertPercent);
     return cfg;
   }
 
@@ -177,9 +160,8 @@ class Hcsr04Extension : public Extension {
   Hcsr04Config cfg_;
   bool running_ = false;
   const char* status_ = "not started";
-  std::array<ExtensionValue, 4> values_{{
+  std::array<ExtensionValue, 3> values_{{
     {"distance_cm", "Distance", ExtensionValue::DISTANCE, "cm", false, 0, false, false},
-    {"height_cm", "Height", ExtensionValue::DISTANCE, "cm", false, 0, false, false},
     {"fill_percent", "Fill", ExtensionValue::PERCENT, "%", false, 0, false, false},
     {"low_level", "Low pellet level", ExtensionValue::BINARY_ALERT, "", true, 0, false, false}
   }};
