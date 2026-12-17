@@ -114,6 +114,7 @@ class ExtensionManager {
     // a request that sets one field leaves the others as they are. Nothing changes when a value is refused.
     std::map<std::string, std::string> merged;
     if (!mergeConfigUnlocked(ext, config, merged, error)) return false;
+    if (!ext->validateConfig(merged, enabled, error)) return false;
 
     if (ext->isRunning()) ext->stop();   // a running extension is restarted with its new settings
     ext_enabled_[id] = enabled;

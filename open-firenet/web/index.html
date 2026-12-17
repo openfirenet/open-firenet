@@ -232,7 +232,8 @@ main:has(#page-stove.active) { max-width: var(--stove-max, 960px); }
 #page-stove.active { gap: 16px; }
 #cardsLines { display: flex; flex-direction: column; gap: 16px; }
 .cards-line { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); grid-auto-rows: 2px; grid-auto-flow: row dense; column-gap: 16px; row-gap: 0; align-items: start; margin-bottom: -16px; }
-.cards-line.line-empty { display: none; }
+#extDashboardCards { display: contents; }
+.cards-line.line-empty:not(:has([data-ext])) { display: none; }
 .cards-newline { display: none; }
 .cards-editing .cards-newline { display: flex; align-items: center; justify-content: center; height: 28px; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-muted); font-size: 0.75rem; }
 .cards-editing .cards-line { outline: 1px dashed var(--border); outline-offset: 6px; border-radius: 12px; min-height: 40px; }
@@ -888,7 +889,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       </div>
     </div>
 
-    <div id="extDashboardCards" style="display:contents"></div>
+    <div id="extDashboardCards"></div>
 
     <div class="card" data-card="runtime">
       <div class="card-tools"></div>
@@ -1867,6 +1868,10 @@ const I18N = {
     extOk: "OK",
     extStopped: "Arrêtée",
     extNotStarted: "Non démarrée",
+    extWaitingMeasurement: "En attente de mesure",
+    extNoEcho: "Aucun écho valide",
+    hcsr04Name: "Niveau de la trémie (HC-SR04)",
+    hcsr04Fields: { empty_dist_cm: "Distance à vide", full_dist_cm: "Distance à plein", alert_percent: "Seuil de niveau bas" },
     extFault: "En panne, nouvel essai automatique",
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
     logAuto: "Auto",
@@ -2244,6 +2249,10 @@ const I18N = {
     extOk: "OK",
     extStopped: "Stopped",
     extNotStarted: "Not started",
+    extWaitingMeasurement: "Waiting for a measurement",
+    extNoEcho: "No valid echo",
+    hcsr04Name: "HC-SR04 Hopper Level",
+    hcsr04Fields: { empty_dist_cm: "Distance when empty", full_dist_cm: "Distance when full", alert_percent: "Low level threshold" },
     extFault: "Fault, retrying automatically",
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
     logAuto: "Auto",
@@ -2629,6 +2638,10 @@ const I18N = {
     "extOk": "OK",
     "extStopped": "Fermata",
     "extNotStarted": "Non avviata",
+    "extWaitingMeasurement": "In attesa di una misura",
+    "extNoEcho": "Nessun eco valido",
+    "hcsr04Name": "Livello del serbatoio (HC-SR04)",
+    "hcsr04Fields": { "empty_dist_cm": "Distanza a serbatoio vuoto", "full_dist_cm": "Distanza a serbatoio pieno", "alert_percent": "Soglia di livello basso" },
     "extFault": "Guasto, nuovo tentativo automatico",
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
     "logAuto": "Auto",
@@ -3058,6 +3071,10 @@ const I18N = {
     extOk: "OK",
     extStopped: "Gestoppt",
     extNotStarted: "Nicht gestartet",
+    extWaitingMeasurement: "Warte auf Messung",
+    extNoEcho: "Kein gültiges Echo",
+    hcsr04Name: "Füllstand des Pelletbehälters (HC-SR04)",
+    hcsr04Fields: { empty_dist_cm: "Abstand bei leerem Behälter", full_dist_cm: "Abstand bei vollem Behälter", alert_percent: "Warnschwelle für niedrigen Füllstand" },
     extFault: "Störung, automatischer neuer Versuch",
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
     logAuto: "Auto",
@@ -3435,6 +3452,10 @@ const I18N = {
     extOk: "OK",
     extStopped: "Detenida",
     extNotStarted: "No iniciada",
+    extWaitingMeasurement: "Esperando una medición",
+    extNoEcho: "Sin eco válido",
+    hcsr04Name: "Nivel del depósito (HC-SR04)",
+    hcsr04Fields: { empty_dist_cm: "Distancia con depósito vacío", full_dist_cm: "Distancia con depósito lleno", alert_percent: "Umbral de nivel bajo" },
     extFault: "Avería, nuevo intento automático",
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
     logAuto: "Auto",
@@ -5509,6 +5530,7 @@ function applyCardsGrid() {
     }
     cardRows(el);
   });
+  page.querySelectorAll('#extDashboardCards > [data-ext]').forEach(cardRows);
 }
 function renderCards() {
   const page = document.getElementById('page-stove');
@@ -5521,6 +5543,7 @@ function renderCards() {
     host.dataset.sig = sig;
     const blocks = {};
     CARD_IDS.forEach(id => { blocks[id] = cardEl(id); });
+    const extensions = document.getElementById('extDashboardCards');
     host.textContent = '';
     const zone = i => {
       const z = document.createElement('div');
@@ -5537,6 +5560,7 @@ function renderCards() {
       ids.forEach(id => ln.appendChild(blocks[id]));
       host.appendChild(ln);
     });
+    blocks.pellets.closest('.cards-line').appendChild(extensions);
     host.appendChild(zone(lay.lines.length));
   }
   CARD_IDS.forEach(id => {
@@ -5554,7 +5578,7 @@ function renderCards() {
     tools.querySelectorAll('button').forEach(b => { b.onclick = () => moveCard(id, b.dataset.act); });
   });
   host.querySelectorAll('.cards-line').forEach(ln => {
-    ln.classList.toggle('line-empty', ![].some.call(ln.children, el => getComputedStyle(el).display !== 'none'));
+    ln.classList.toggle('line-empty', !Array.from(ln.children).some(el => el.hasAttribute('data-card') && getComputedStyle(el).display !== 'none'));
   });
   document.getElementById('lnkCardsEdit').textContent = editing ? t.cardsDone : t.cardsCustomize;
   document.getElementById('lnkCardsReset').textContent = t.cardsReset;
@@ -5797,7 +5821,8 @@ async function tick() {
   const bcpLanguageTag = t.bcpLanguageTag || 'en-US';
   try {
     const res = await fetch('/api/state');
-    if (res.status === 403) { showRefused(await res.json()); return; }
+    if (res.status === 403) { renderExtensionDashboard({}); showRefused(await res.json()); return; }
+    if (!res.ok) throw new Error(res.status);
     const s = await res.json();
     lastState = s;
     loadEthernet();
@@ -6183,6 +6208,7 @@ async function tick() {
     setSensorPlaceholder();
   } catch(e) {
     setConn(t.offline, '');
+    renderExtensionDashboard({});
     document.getElementById('connBadge').classList.add('off');
     syncConnDot();
   }
@@ -6214,7 +6240,8 @@ async function loadExtensions() {
 // The status shown for an extension: the usual ones translated, a fault with the extension's own message.
 function extStatusText(ext, t) {
   if (ext.fault) return t.extFault + (ext.status ? ': ' + ext.status : '');
-  const known = { 'ok': t.extOk, 'stopped': t.extStopped, 'not started': t.extNotStarted };
+  const known = { 'ok': t.extOk, 'stopped': t.extStopped, 'not started': t.extNotStarted,
+    'waiting for measurement': t.extWaitingMeasurement, 'no valid echo': t.extNoEcho };
   return known[ext.status] || ext.status || '';
 }
 function renderExtensionsList() {
@@ -6225,24 +6252,29 @@ function renderExtensionsList() {
   _extMeta.extensions.forEach(ext => {
     const box = document.createElement('div');
     box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px';
+    const name = ext.id === 'hcsr04' ? t.hcsr04Name : ext.name;
     let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
-      '<div><b>' + escHtml(ext.name) + '</b> <small style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
+      '<div><b>' + escHtml(name) + '</b> <small id="extStatus_' + escHtml(ext.id) +
+      '" style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
       '<label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-dim)">' + escHtml(t.extEnabled) +
       ' <span class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></span></label></div>';
     if (ext.config_fields && ext.config_fields.length) {
-      html += '<div style="display:flex;gap:10px;flex-wrap:wrap">';
+      const fieldLabels = ext.id === 'hcsr04' ? t.hcsr04Fields : null;
+      html += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">';
       ext.config_fields.forEach(cf => {
         const fid = 'extCfg_' + ext.id + '_' + cf.key;
-        const unit = cf.unit ? ' (' + escHtml(cf.unit) + ')' : '';
+        const label = fieldLabels && Object.hasOwn(fieldLabels, cf.key) ? fieldLabels[cf.key] : cf.label;
+        const unit = cf.unit ? ' (' + cf.unit + ')' : '';
         if (cf.type === 'bool') {
           html += '<label style="flex:1;min-width:140px;display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--text-dim)">' +
-            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(cf.label) + '</label>';
+            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(label) + '</label>';
         } else {
           const type = (cf.type === 'int' || cf.type === 'float') ? 'number' : 'text';
           const step = cf.type === 'float' ? '0.1' : (cf.type === 'int' ? '1' : '');
+          const limits = type === 'number' ? ' min="' + escHtml(cf.min) + '" max="' + escHtml(cf.max) + '" required' : '';
           html += '<label style="flex:1;min-width:130px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">' +
-            '<span>' + escHtml(cf.label + unit) + '</span>' +
-            '<input class="input-text" id="' + escHtml(fid) + '" type="' + type + '"' + (step ? ' step="' + step + '"' : '') +
+            '<span>' + escHtml(label + unit) + '</span>' +
+            '<input class="input-text" id="' + escHtml(fid) + '" type="' + type + '"' + (step ? ' step="' + step + '"' : '') + limits +
             ' value="' + escHtml(cf.value) + '"></label>';
         }
       });
@@ -6277,11 +6309,12 @@ async function saveExtension(id) {
   const ext = _extMeta && _extMeta.extensions ? _extMeta.extensions.find(x => x.id === id) : null;
   if (!ext) return;
   const body = { id, enabled: !!document.getElementById('extEn_' + id).checked };
-  (ext.config_fields || []).forEach(cf => {
+  for (const cf of (ext.config_fields || [])) {
     const el = document.getElementById('extCfg_' + id + '_' + cf.key);
-    if (!el) return;
+    if (!el) continue;
+    if (!el.reportValidity()) return;
     body[cf.key] = (cf.type === 'bool') ? (el.checked ? 'true' : 'false') : el.value;
-  });
+  }
   try {
     const r = await fetch('/api/extensions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
@@ -6290,7 +6323,6 @@ async function saveExtension(id) {
       loadExtensions();
     } else if (note) {
       note.textContent = j.error || t.extError; note.style.color = '#ef4444';
-      loadExtensions();
     }
   } catch (e) { if (note) { note.textContent = t.extError; note.style.color = '#ef4444'; } }
 }
@@ -6298,32 +6330,38 @@ function renderExtensionDashboard(s) {
   const host = document.getElementById('extDashboardCards');
   if (!host) return;
   const exts = s.extensions || {};
+  const t = I18N[curLang] || I18N.en;
+  for (const [id, state] of Object.entries(exts)) {
+    const status = document.getElementById('extStatus_' + id);
+    if (status) status.textContent = '(' + extStatusText(state, t) + ')';
+  }
   const activeIds = Object.keys(exts).filter(id => exts[id] && exts[id].enabled && exts[id].running);
   if (activeIds.length === 0) { host.innerHTML = ''; return; }
   let html = '';
   activeIds.forEach(id => {
     const st = exts[id];
     const meta = (_extMeta && _extMeta.extensions) ? _extMeta.extensions.find(x => x.id === id) : null;
-    const title = meta ? meta.name : id;
+    const title = id === 'hcsr04' ? t.hcsr04Name : (meta ? meta.name : id);
     const vals = st.values || {};
     const valMeta = meta && meta.values ? meta.values : [];
     const lines = Object.keys(vals).map(k => {
       const vm = valMeta.find(x => x.key === k);
       const v = vals[k];
-      if (vm && vm.is_binary) {
-        return v ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(vm.label) + '</span>' : '';
+      if (vm?.is_binary || typeof v === 'boolean') {
+        return v === true ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(vm ? vm.label : k) + '</span>' : '';
       }
       const unit = vm && vm.unit ? vm.unit : '';
       const lbl = vm ? vm.label : k;
       const txt = v == null ? '--' : (typeof v === 'number' ? v.toFixed(1) : String(v));
       return '<div style="font-size:0.85rem">' + escHtml(lbl) + ': <b>' + escHtml(txt) + '</b>' + (unit ? ' <span class="unit">' + escHtml(unit) + '</span>' : '') + '</div>';
     }).filter(Boolean).join('');
-    // Not a data-card: these cards follow the pellets card and stay out of the layout editor.
+    const status = st.status && st.status !== 'ok' ? '<small role="status">' + escHtml(extStatusText(st, t)) + '</small>' : '';
     html += '<div class="card" data-ext="' + escHtml(id) + '">' +
       '<div class="card-header"><span>' + escHtml(title) + '</span></div>' +
-      '<div style="display:flex;flex-direction:column;gap:4px">' + (lines || '--') + '</div></div>';
+      '<div style="display:flex;flex-direction:column;gap:4px">' + status + (lines || '--') + '</div></div>';
   });
   host.innerHTML = html;
+  Array.from(host.children).forEach(cardRows);
 }
 
 applyLang();

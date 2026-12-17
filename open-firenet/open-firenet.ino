@@ -57,6 +57,7 @@ static String g_dispBootBoard = kDefaultBoard; // the choice the running firmwar
 #include "esp_crt_bundle.h" // public certificate authorities, to verify a broker reached over TLS
 #include "web_ui.h"
 #include "firenet_extension_manager.h"
+#include "firenet_hcsr04_extension.h"
 
 #ifndef FIRENET_EXT_DUMMY
 #define FIRENET_EXT_DUMMY 0
@@ -75,6 +76,7 @@ static firenet::PelletExtension g_pelletExt;
 #endif
 
 static firenet::ExtensionManager g_extMgr;
+static firenet::Hcsr04Extension g_hcsr04Ext(g_extMgr.pinRegistry());
 
 
 // Types used in function signatures are declared here, ahead of every function: the Arduino builder inserts its
@@ -2396,6 +2398,7 @@ void setup() {
 #if FIRENET_EXT_PELLET
   g_extMgr.registerExtension(&g_pelletExt);
 #endif
+  g_extMgr.registerExtension(&g_hcsr04Ext);
   g_extMgr.loadFromNvs(prefs);
   g_extMgr.begin(millis());
 }

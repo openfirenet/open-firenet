@@ -58,6 +58,7 @@ class Extension {
   // Configuration schema for this extension
   virtual size_t configFieldCount() const = 0;
   virtual const ConfigField* configFields() const = 0;
+  virtual bool validateConfig(const std::map<std::string, std::string>&, bool, std::string*) const { return true; }
 
   // Lifecycle. begin(), stop() and poll() run in loop(), under ExtensionManager's lock, next to the link with the stove:
   // they must return quickly. begin() may probe the device once; stop() must wait until the extension's own task (if

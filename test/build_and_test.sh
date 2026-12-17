@@ -11,6 +11,7 @@ g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/host_bridge.cpp"   
 g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/web_guard_test.cpp"       -o /tmp/firenet_web_guard_test && /tmp/firenet_web_guard_test
 g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/update_verify_test.cpp"    -o /tmp/firenet_update_verify_test && /tmp/firenet_update_verify_test
 g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/display_config_test.cpp"    -o /tmp/firenet_display_config_test && /tmp/firenet_display_config_test
+g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/hcsr04_test.cpp"             -o /tmp/firenet_hcsr04_test && /tmp/firenet_hcsr04_test
 g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/crash_test.cpp"          -o /tmp/firenet_crash_test && /tmp/firenet_crash_test
 g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/pellet_calc_test.cpp"    -o /tmp/firenet_pellet_calc_test && /tmp/firenet_pellet_calc_test
 g++ -std=c++17 -Wall -I"$ROOT/open-firenet" -I"$ROOT" "$HERE/extension_test.cpp"      -o /tmp/firenet_extension_test && /tmp/firenet_extension_test
@@ -20,4 +21,5 @@ python3 "$HERE/openapi_test.py"
 node "$HERE/i18n_test.mjs"
 node "$HERE/diag_file_test.mjs"
 node "$HERE/network_ui_test.mjs"
+node "$HERE/hcsr04_ui_test.mjs"
 python3 "$HERE/wifi_provisioning_test.py"
