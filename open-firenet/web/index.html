@@ -232,6 +232,8 @@ main:has(#page-stove.active) { max-width: var(--stove-max, 960px); }
 #page-stove.active { gap: 16px; }
 #cardsLines { display: flex; flex-direction: column; gap: 16px; }
 .cards-line { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); grid-auto-rows: 2px; grid-auto-flow: row dense; column-gap: 16px; row-gap: 0; align-items: start; margin-bottom: -16px; }
+#extDashboardCards { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 16px; }
+#extDashboardCards:empty { display: none; }
 .cards-line.line-empty { display: none; }
 .cards-newline { display: none; }
 .cards-editing .cards-newline { display: flex; align-items: center; justify-content: center; height: 28px; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-muted); font-size: 0.75rem; }
@@ -888,7 +890,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       </div>
     </div>
 
-    <div id="extDashboardCards" style="display:contents"></div>
+    <div id="extDashboardCards"></div>
 
     <div class="card" data-card="runtime">
       <div class="card-tools"></div>
@@ -5531,6 +5533,7 @@ function renderCards() {
     host.dataset.sig = sig;
     const blocks = {};
     CARD_IDS.forEach(id => { blocks[id] = cardEl(id); });
+    const extensions = document.getElementById('extDashboardCards');
     host.textContent = '';
     const zone = i => {
       const z = document.createElement('div');
@@ -5547,6 +5550,7 @@ function renderCards() {
       ids.forEach(id => ln.appendChild(blocks[id]));
       host.appendChild(ln);
     });
+    blocks.pellets.closest('.cards-line').after(extensions);
     host.appendChild(zone(lay.lines.length));
   }
   CARD_IDS.forEach(id => {
@@ -6338,7 +6342,6 @@ function renderExtensionDashboard(s) {
       const txt = v == null ? '--' : (typeof v === 'number' ? v.toFixed(1) : String(v));
       return '<div style="font-size:0.85rem">' + escHtml(lbl) + ': <b>' + escHtml(txt) + '</b>' + (unit ? ' <span class="unit">' + escHtml(unit) + '</span>' : '') + '</div>';
     }).filter(Boolean).join('');
-    // Not a data-card: these cards follow the pellets card and stay out of the layout editor.
     const status = st.status && st.status !== 'ok' ? '<small role="status">' + escHtml(extStatusText(st, t)) + '</small>' : '';
     html += '<div class="card" data-ext="' + escHtml(id) + '">' +
       '<div class="card-header"><span>' + escHtml(title) + '</span></div>' +
