@@ -7,11 +7,16 @@ const statusEnd = html.indexOf('function renderExtensionsList(', statusStart);
 const start = html.indexOf('function renderExtensionDashboard(');
 const end = html.indexOf('\napplyLang();', start);
 assert(statusStart >= 0 && statusEnd > statusStart && start >= 0 && end > start);
-const host = { innerHTML: '' };
+const extensionCard = { style: {}, getBoundingClientRect: () => ({ height: 108 }) };
+const host = { innerHTML: '', children: [extensionCard] };
 const status = { textContent: '' };
 const document = { getElementById: id => ({ extDashboardCards: host, extStatus_hcsr04: status }[id]) };
+const gridStart = html.indexOf('function cardRows(');
+const gridEnd = html.indexOf('function applyCardsGrid(', gridStart);
+assert(gridStart >= 0 && gridEnd > gridStart);
 const render = new Function(
   'document', 'I18N', 'curLang', '_extMeta', 'escHtml',
+  'const CARD_GAP = 16, CARD_ROW = 2;' + html.slice(gridStart, gridEnd) +
   html.slice(statusStart, statusEnd) + html.slice(start, end) + '\nreturn renderExtensionDashboard;'
 )(document, { en: { extOk: 'OK', extNoEcho: 'No valid echo' } }, 'en', { extensions: [{
   id: 'hcsr04', name: 'HC-SR04 Hopper Level', values: [
@@ -25,6 +30,7 @@ const state = { extensions: { hcsr04: hopper } };
 render(state);
 assert.match(host.innerHTML, /Fill: <b>0\.0<\/b>/);
 assert.match(host.innerHTML, /Low pellet level/);
+assert.equal(extensionCard.style.gridRowEnd, 'span 62');
 
 hopper.status = 'no valid echo';
 hopper.values = { fill_percent: null, low_level: null };

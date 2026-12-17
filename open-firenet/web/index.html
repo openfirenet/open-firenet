@@ -232,9 +232,8 @@ main:has(#page-stove.active) { max-width: var(--stove-max, 960px); }
 #page-stove.active { gap: 16px; }
 #cardsLines { display: flex; flex-direction: column; gap: 16px; }
 .cards-line { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); grid-auto-rows: 2px; grid-auto-flow: row dense; column-gap: 16px; row-gap: 0; align-items: start; margin-bottom: -16px; }
-#extDashboardCards { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 16px; }
-#extDashboardCards:empty { display: none; }
-.cards-line.line-empty { display: none; }
+#extDashboardCards { display: contents; }
+.cards-line.line-empty:not(:has(> #extDashboardCards > [data-ext])) { display: none; }
 .cards-newline { display: none; }
 .cards-editing .cards-newline { display: flex; align-items: center; justify-content: center; height: 28px; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-muted); font-size: 0.75rem; }
 .cards-editing .cards-line { outline: 1px dashed var(--border); outline-offset: 6px; border-radius: 12px; min-height: 40px; }
@@ -5521,6 +5520,7 @@ function applyCardsGrid() {
     }
     cardRows(el);
   });
+  page.querySelectorAll('#extDashboardCards > [data-ext]').forEach(cardRows);
 }
 function renderCards() {
   const page = document.getElementById('page-stove');
@@ -5550,7 +5550,7 @@ function renderCards() {
       ids.forEach(id => ln.appendChild(blocks[id]));
       host.appendChild(ln);
     });
-    blocks.pellets.closest('.cards-line').after(extensions);
+    blocks.pellets.closest('.cards-line').appendChild(extensions);
     host.appendChild(zone(lay.lines.length));
   }
   CARD_IDS.forEach(id => {
@@ -5568,7 +5568,7 @@ function renderCards() {
     tools.querySelectorAll('button').forEach(b => { b.onclick = () => moveCard(id, b.dataset.act); });
   });
   host.querySelectorAll('.cards-line').forEach(ln => {
-    ln.classList.toggle('line-empty', ![].some.call(ln.children, el => getComputedStyle(el).display !== 'none'));
+    ln.classList.toggle('line-empty', !Array.from(ln.children).some(el => el.hasAttribute('data-card') && getComputedStyle(el).display !== 'none'));
   });
   document.getElementById('lnkCardsEdit').textContent = editing ? t.cardsDone : t.cardsCustomize;
   document.getElementById('lnkCardsReset').textContent = t.cardsReset;
@@ -6348,6 +6348,7 @@ function renderExtensionDashboard(s) {
       '<div style="display:flex;flex-direction:column;gap:4px">' + status + (lines || '--') + '</div></div>';
   });
   host.innerHTML = html;
+  Array.from(host.children).forEach(cardRows);
 }
 
 applyLang();
