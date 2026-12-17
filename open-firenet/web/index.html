@@ -1870,6 +1870,7 @@ const I18N = {
     extNotStarted: "Non démarrée",
     extWaitingMeasurement: "En attente de mesure",
     extNoEcho: "Aucun écho valide",
+    hcsr04Fields: { empty_dist_cm: "Distance à vide", full_dist_cm: "Distance à plein", alert_percent: "Seuil de niveau bas" },
     extFault: "En panne, nouvel essai automatique",
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
     logAuto: "Auto",
@@ -2249,6 +2250,7 @@ const I18N = {
     extNotStarted: "Not started",
     extWaitingMeasurement: "Waiting for a measurement",
     extNoEcho: "No valid echo",
+    hcsr04Fields: { empty_dist_cm: "Distance when empty", full_dist_cm: "Distance when full", alert_percent: "Low level threshold" },
     extFault: "Fault, retrying automatically",
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
     logAuto: "Auto",
@@ -2636,6 +2638,7 @@ const I18N = {
     "extNotStarted": "Non avviata",
     "extWaitingMeasurement": "In attesa di una misura",
     "extNoEcho": "Nessun eco valido",
+    "hcsr04Fields": { "empty_dist_cm": "Distanza a serbatoio vuoto", "full_dist_cm": "Distanza a serbatoio pieno", "alert_percent": "Soglia di livello basso" },
     "extFault": "Guasto, nuovo tentativo automatico",
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
     "logAuto": "Auto",
@@ -3067,6 +3070,7 @@ const I18N = {
     extNotStarted: "Nicht gestartet",
     extWaitingMeasurement: "Warte auf Messung",
     extNoEcho: "Kein gültiges Echo",
+    hcsr04Fields: { empty_dist_cm: "Abstand bei leerem Behälter", full_dist_cm: "Abstand bei vollem Behälter", alert_percent: "Warnschwelle für niedrigen Füllstand" },
     extFault: "Störung, automatischer neuer Versuch",
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
     logAuto: "Auto",
@@ -3446,6 +3450,7 @@ const I18N = {
     extNotStarted: "No iniciada",
     extWaitingMeasurement: "Esperando una medición",
     extNoEcho: "Sin eco válido",
+    hcsr04Fields: { empty_dist_cm: "Distancia con depósito vacío", full_dist_cm: "Distancia con depósito lleno", alert_percent: "Umbral de nivel bajo" },
     extFault: "Avería, nuevo intento automático",
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
     logAuto: "Auto",
@@ -6248,19 +6253,21 @@ function renderExtensionsList() {
       '<label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-dim)">' + escHtml(t.extEnabled) +
       ' <span class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></span></label></div>';
     if (ext.config_fields && ext.config_fields.length) {
+      const fieldLabels = ext.id === 'hcsr04' ? t.hcsr04Fields : null;
       html += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">';
       ext.config_fields.forEach(cf => {
         const fid = 'extCfg_' + ext.id + '_' + cf.key;
-        const unit = cf.unit ? ' (' + escHtml(cf.unit) + ')' : '';
+        const label = fieldLabels && Object.hasOwn(fieldLabels, cf.key) ? fieldLabels[cf.key] : cf.label;
+        const unit = cf.unit ? ' (' + cf.unit + ')' : '';
         if (cf.type === 'bool') {
           html += '<label style="flex:1;min-width:140px;display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--text-dim)">' +
-            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(cf.label) + '</label>';
+            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(label) + '</label>';
         } else {
           const type = (cf.type === 'int' || cf.type === 'float') ? 'number' : 'text';
           const step = cf.type === 'float' ? '0.1' : (cf.type === 'int' ? '1' : '');
           const limits = type === 'number' ? ' min="' + escHtml(cf.min) + '" max="' + escHtml(cf.max) + '" required' : '';
           html += '<label style="flex:1;min-width:130px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">' +
-            '<span>' + escHtml(cf.label + unit) + '</span>' +
+            '<span>' + escHtml(label + unit) + '</span>' +
             '<input class="input-text" id="' + escHtml(fid) + '" type="' + type + '"' + (step ? ' step="' + step + '"' : '') + limits +
             ' value="' + escHtml(cf.value) + '"></label>';
         }
