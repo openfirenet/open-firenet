@@ -18,7 +18,7 @@ const render = new Function(
   'document', 'I18N', 'curLang', '_extMeta', 'escHtml',
   'const CARD_GAP = 16, CARD_ROW = 2;' + html.slice(gridStart, gridEnd) +
   html.slice(statusStart, statusEnd) + html.slice(start, end) + '\nreturn renderExtensionDashboard;'
-)(document, { en: { extOk: 'OK', extNoEcho: 'No valid echo' } }, 'en', { extensions: [{
+)(document, { fr: { extOk: 'OK', extNoEcho: 'Aucun écho valide', hcsr04Name: 'Niveau de la trémie (HC-SR04)' } }, 'fr', { extensions: [{
   id: 'hcsr04', name: 'HC-SR04 Hopper Level', values: [
     { key: 'fill_percent', label: 'Fill', unit: '%' },
     { key: 'low_level', label: 'Low pellet level', is_binary: true }
@@ -28,6 +28,7 @@ const render = new Function(
 const hopper = { enabled: true, running: true, status: 'ok', values: { fill_percent: 0, low_level: true } };
 const state = { extensions: { hcsr04: hopper } };
 render(state);
+assert.match(host.innerHTML, /Niveau de la trémie \(HC-SR04\)/);
 assert.match(host.innerHTML, /Fill: <b>0\.0<\/b>/);
 assert.match(host.innerHTML, /Low pellet level/);
 assert.equal(extensionCard.style.gridRowEnd, 'span 62');
@@ -35,7 +36,7 @@ assert.equal(extensionCard.style.gridRowEnd, 'span 62');
 hopper.status = 'no valid echo';
 hopper.values = { fill_percent: null, low_level: null };
 render(state);
-assert.equal(status.textContent, '(No valid echo)');
+assert.equal(status.textContent, '(Aucun écho valide)');
 assert.match(host.innerHTML, /Fill: <b>--<\/b>/);
 assert.doesNotMatch(host.innerHTML, /Low pellet level/);
 

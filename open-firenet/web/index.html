@@ -1870,6 +1870,7 @@ const I18N = {
     extNotStarted: "Non démarrée",
     extWaitingMeasurement: "En attente de mesure",
     extNoEcho: "Aucun écho valide",
+    hcsr04Name: "Niveau de la trémie (HC-SR04)",
     hcsr04Fields: { empty_dist_cm: "Distance à vide", full_dist_cm: "Distance à plein", alert_percent: "Seuil de niveau bas" },
     extFault: "En panne, nouvel essai automatique",
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
@@ -2250,6 +2251,7 @@ const I18N = {
     extNotStarted: "Not started",
     extWaitingMeasurement: "Waiting for a measurement",
     extNoEcho: "No valid echo",
+    hcsr04Name: "HC-SR04 Hopper Level",
     hcsr04Fields: { empty_dist_cm: "Distance when empty", full_dist_cm: "Distance when full", alert_percent: "Low level threshold" },
     extFault: "Fault, retrying automatically",
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
@@ -2638,6 +2640,7 @@ const I18N = {
     "extNotStarted": "Non avviata",
     "extWaitingMeasurement": "In attesa di una misura",
     "extNoEcho": "Nessun eco valido",
+    "hcsr04Name": "Livello del serbatoio (HC-SR04)",
     "hcsr04Fields": { "empty_dist_cm": "Distanza a serbatoio vuoto", "full_dist_cm": "Distanza a serbatoio pieno", "alert_percent": "Soglia di livello basso" },
     "extFault": "Guasto, nuovo tentativo automatico",
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
@@ -3070,6 +3073,7 @@ const I18N = {
     extNotStarted: "Nicht gestartet",
     extWaitingMeasurement: "Warte auf Messung",
     extNoEcho: "Kein gültiges Echo",
+    hcsr04Name: "Füllstand des Pelletbehälters (HC-SR04)",
     hcsr04Fields: { empty_dist_cm: "Abstand bei leerem Behälter", full_dist_cm: "Abstand bei vollem Behälter", alert_percent: "Warnschwelle für niedrigen Füllstand" },
     extFault: "Störung, automatischer neuer Versuch",
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
@@ -3450,6 +3454,7 @@ const I18N = {
     extNotStarted: "No iniciada",
     extWaitingMeasurement: "Esperando una medición",
     extNoEcho: "Sin eco válido",
+    hcsr04Name: "Nivel del depósito (HC-SR04)",
     hcsr04Fields: { empty_dist_cm: "Distancia con depósito vacío", full_dist_cm: "Distancia con depósito lleno", alert_percent: "Umbral de nivel bajo" },
     extFault: "Avería, nuevo intento automático",
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
@@ -6247,8 +6252,9 @@ function renderExtensionsList() {
   _extMeta.extensions.forEach(ext => {
     const box = document.createElement('div');
     box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px';
+    const name = ext.id === 'hcsr04' ? t.hcsr04Name : ext.name;
     let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
-      '<div><b>' + escHtml(ext.name) + '</b> <small id="extStatus_' + escHtml(ext.id) +
+      '<div><b>' + escHtml(name) + '</b> <small id="extStatus_' + escHtml(ext.id) +
       '" style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
       '<label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-dim)">' + escHtml(t.extEnabled) +
       ' <span class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></span></label></div>';
@@ -6335,7 +6341,7 @@ function renderExtensionDashboard(s) {
   activeIds.forEach(id => {
     const st = exts[id];
     const meta = (_extMeta && _extMeta.extensions) ? _extMeta.extensions.find(x => x.id === id) : null;
-    const title = meta ? meta.name : id;
+    const title = id === 'hcsr04' ? t.hcsr04Name : (meta ? meta.name : id);
     const vals = st.values || {};
     const valMeta = meta && meta.values ? meta.values : [];
     const lines = Object.keys(vals).map(k => {
