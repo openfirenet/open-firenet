@@ -30,6 +30,7 @@
 #include "firenet_v0_map.h"
 #include "firenet_api.h"
 #include "firenet_web_guard.h"
+#include "firenet_web_auth.h"
 #include "firenet_crash.h"
 #include "esp_core_dump.h"   // summary of the last crash, left in flash by the chip
 #include "esp_app_desc.h"
@@ -97,6 +98,9 @@ static volatile uint32_t g_stoveRxDropped = 0;
 
 static String jsonHealth(bool forMqtt);   // defined with the bridge health code
 static String g_otaHash;                  // SHA-256 of the update password, empty when none (see loadOtaPassword)
+static String g_webHa1;                   // Digest HA1 of the password of the page and the API, empty when they are open (see firenet_web_auth.h)
+static firenet::webauth::Nonces   g_webNonces;
+static firenet::webauth::Throttle g_webThrottle;
 // Wi-Fi power saving (modem sleep), the owner's choice in the Bridge tab (issue #82). On, the default: the chip
 // sleeps between the access point's beacons, so it runs cooler and draws less from the stove's USB port, and an
 // answer can wait up to a quarter of a second. Off: it answers at once; for networks on which the bridge keeps
@@ -558,6 +562,7 @@ static String jsonState() {
       "\"free_heap\":%u,"
       "\"ota_slot_bytes\":%u,"
       "\"ota_password_set\":%s,"
+      "\"web_password_set\":%s,"
       "\"connected\":%s"
     "},",
       psramFound() ? "psram" : "standard",
@@ -576,6 +581,7 @@ static String jsonState() {
     // over Wi-Fi (1,310,720 bytes on a board flashed with Arduino's default partition scheme).
     (unsigned)ESP.getFreeSketchSpace(),
     g_otaHash.length() == 64 ? "true" : "false",
+    g_webHa1.length() ? "true" : "false",
     (m.version_ack || m.v0_linked) ? "true" : "false"
   );
 
@@ -654,10 +660,11 @@ static String jsonState() {
 
 static void handleState()   { web.send(200, "application/json", jsonState()); }
 static void handleVersion() {
-  char buf[220];
+  char buf[240];
+  // `auth`: the page and the API ask for a password (HTTP Digest, user "admin"); this answer itself stays open.
   snprintf(buf, sizeof(buf),
-    "{\"app\":\"Open Firenet\",\"version\":\"" OPENFIRENET_VERSION "\",\"build_date\":\"%s\",\"build_time\":\"%s\",\"target\":\"ESP32-S3\"}",
-    __DATE__, __TIME__
+    "{\"app\":\"Open Firenet\",\"version\":\"" OPENFIRENET_VERSION "\",\"build_date\":\"%s\",\"build_time\":\"%s\",\"target\":\"ESP32-S3\",\"auth\":%s}",
+    __DATE__, __TIME__, g_webHa1.length() ? "true" : "false"
   );
   web.send(200, "application/json", buf);
 }
@@ -987,6 +994,28 @@ static void loadOtaPassword() {
   prefs.end();
   if (g_otaHash.length() != 64) g_otaHash = "";
 }
+// Password of the page and the API (issue #183). It is set from the page (POST /api/access, which then asks for the
+// current one) or over USB (SETWEBPASS, sent by the installer). USB always works, so a forgotten password, or one set
+// by someone else on the network, can be replaced or removed there.
+static void loadWebPassword() {
+  prefs.begin("firenet", true);
+  g_webHa1 = prefs.getString("web_ha1", "");
+  prefs.end();
+  if (!firenet::webauth::isHa1(g_webHa1.c_str())) g_webHa1 = "";
+  char key[17]; snprintf(key, sizeof key, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+  g_webNonces.key = key;                                  // new at each start: the nonces of the previous one are refused
+}
+static String sha256Hex(const String& text);
+// One password for the page, the API and wireless updates: sets both, or removes both when `pass` is empty.
+static void setBridgePassword(const String& pass) {
+  g_webHa1 = pass.length() ? String(firenet::webauth::ha1(pass.c_str()).c_str()) : String();
+  g_otaHash = pass.length() ? sha256Hex(pass) : String();
+  prefs.begin("firenet", false);
+  if (g_webHa1.length()) prefs.putString("web_ha1", g_webHa1); else prefs.remove("web_ha1");
+  if (g_otaHash.length() == 64) prefs.putString("ota_hash", g_otaHash); else prefs.remove("ota_hash");
+  prefs.end();
+  if (g_otaHash.length() == 64) ArduinoOTA.setPasswordHash(g_otaHash.c_str());
+}
 static String sha256Hex(const String& text) {
   uint8_t digest[32];
   mbedtls_sha256((const unsigned char*)text.c_str(), text.length(), digest, 0);
@@ -997,9 +1026,10 @@ static String sha256Hex(const String& text) {
 
 // POST /api/forget -> efface le WiFi, repasse en AP au prochain boot
 static void handleForget() {
-  // The update password stays: erasing it from the network would defeat it.
+  // The passwords stay: erasing them from the network would defeat them.
   prefs.begin("firenet", false); prefs.clear();
   if (g_otaHash.length() == 64) prefs.putString("ota_hash", g_otaHash);
+  if (g_webHa1.length()) prefs.putString("web_ha1", g_webHa1);
   prefs.end();
   web.send(200,"application/json","{\"ok\":true}");
   delay(300); restartBecause(NOTE_WIFI_CHANGE);
@@ -1023,6 +1053,18 @@ static bool applySetOtaPass(const String& line, Print& out) {
   const char* what = pass.length() > 0 ? "password set" : "password removed, effective after restart";
   DBG.printf("[ota] SETOTAPASS OK %s\n", what);
   if ((Print*)&out != (Print*)&DBG) { out.printf("[ota] SETOTAPASS OK %s\r\n", what); out.flush(); }
+  return true;
+}
+
+//   SETWEBPASS:<password>   sets the password of the page, the API and wireless updates (issue #183); an empty
+// password removes it from all three. Applied at once (the removal of the update password: at the next restart).
+static bool applySetWebPass(const String& line, Print& out) {
+  if (!line.startsWith("SETWEBPASS:")) return false;
+  String pass = line.substring(11);
+  setBridgePassword(pass);
+  const char* what = pass.length() > 0 ? "password set" : "password removed";
+  DBG.printf("[web] SETWEBPASS OK %s\n", what);
+  if ((Print*)&out != (Print*)&DBG) { out.printf("[web] SETWEBPASS OK %s\r\n", what); out.flush(); }
   return true;
 }
 
@@ -1074,7 +1116,7 @@ static bool applyGetInfo(const String& line, Print& out) {
   if (line != "GETINFO" && line != "GETINFO:") return false;
   String mac = stationMac();
   String ip = firenet::networkConnected() ? firenet::networkIP().toString() : "";
-  String msg = String("[info] MAC=") + mac + " IP=" + ip + " VER=" + OPENFIRENET_VERSION;
+  String msg = String("[info] MAC=") + mac + " IP=" + ip + " VER=" + OPENFIRENET_VERSION + " AUTH=" + (g_webHa1.length() ? "1" : "0");
   DBG.println(msg);
   if ((Print*)&out != (Print*)&DBG) {
     out.print(msg);
@@ -1120,7 +1162,7 @@ static void handleSerialProvisioning() {
     char c = (char)DBG.read();
     if (c == '\n' || c == '\r') {
       if (dbgLine.length() > 0) {
-        if (!applyGetInfo(dbgLine, DBG) && !applySetOtaPass(dbgLine, DBG) && !applySetDisplay(dbgLine, DBG) && !applySetEthernet(dbgLine, DBG)) applySetWifi(dbgLine, DBG);
+        if (!applyGetInfo(dbgLine, DBG) && !applySetOtaPass(dbgLine, DBG) && !applySetWebPass(dbgLine, DBG) && !applySetDisplay(dbgLine, DBG) && !applySetEthernet(dbgLine, DBG)) applySetWifi(dbgLine, DBG);
         dbgLine = "";
       }
     } else if (dbgLine.length() < 160) {
@@ -1136,7 +1178,7 @@ static void handleSerialProvisioning() {
     char c = (char)b;
     if (c == '\n' || c == '\r') {
       if (stoveLine.length() > 0) {
-        if (!applyGetInfo(stoveLine, STOVE) && !applySetOtaPass(stoveLine, STOVE) && !applySetDisplay(stoveLine, STOVE) && !applySetEthernet(stoveLine, STOVE)) applySetWifi(stoveLine, STOVE);
+        if (!applyGetInfo(stoveLine, STOVE) && !applySetOtaPass(stoveLine, STOVE) && !applySetWebPass(stoveLine, STOVE) && !applySetDisplay(stoveLine, STOVE) && !applySetEthernet(stoveLine, STOVE)) applySetWifi(stoveLine, STOVE);
         stoveLine = "";
       }
     } else {
@@ -1146,7 +1188,7 @@ static void handleSerialProvisioning() {
         stoveLine += c;
         if (stoveLine.length() == 7 && stoveLine.startsWith("GETINFO")) {
           // command matches
-        } else if (stoveLine.length() == 8 && stoveLine != "SETWIFI:" && stoveLine != "SETOTAPA" && !stoveLine.startsWith("SETETH:") && !stoveLine.startsWith("GETINFO")) {
+        } else if (stoveLine.length() == 8 && stoveLine != "SETWIFI:" && stoveLine != "SETOTAPA" && stoveLine != "SETWEBPA" && !stoveLine.startsWith("SETETH:") && !stoveLine.startsWith("GETINFO")) {
           stoveLine = "";
         }
       }
@@ -1318,11 +1360,33 @@ static void loadExtraHosts() {
   prefs.end();
 }
 
+// The password of the page and the API, when the owner set one (firenet_web_auth.h).
+static bool webAuth(WebServer& server, const std::string& path, Middleware::Callback next) {
+  using namespace firenet::webauth;
+  if (!g_webHa1.length() || !protectedPath(path)) return next();
+  const uint32_t now = millis() / 1000, ip = (uint32_t)server.client().remoteIP();
+  if (uint32_t wait = g_webThrottle.lockedFor(ip, now)) {
+    server.sendHeader("Retry-After", String(wait));
+    server.send(429, "application/json", "{\"error\":\"too_many_attempts\",\"retry_after\":" + String(wait) + "}");
+    return true;
+  }
+  const char* methods[] = {"GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS"};
+  HTTPMethod m = server.method();
+  const char* method = m == HTTP_GET ? methods[0] : m == HTTP_POST ? methods[1] : m == HTTP_DELETE ? methods[2] : m == HTTP_PUT ? methods[3]
+                     : m == HTTP_PATCH ? methods[4] : m == HTTP_HEAD ? methods[5] : m == HTTP_OPTIONS ? methods[6] : "";
+  Result r = verify(server.header("Authorization").c_str(), method, path, g_webHa1.c_str(), g_webNonces, now);
+  if (r == GRANTED) { g_webThrottle.granted(ip); return next(); }
+  if (r == WRONG) { g_webThrottle.failed(ip, now); DBG.printf("[web] wrong password from %s\n", server.client().remoteIP().toString().c_str()); }
+  server.sendHeader("WWW-Authenticate", challenge(g_webNonces, now, r == STALE).c_str());
+  server.send(401, "application/json", "{\"error\":\"password_required\"}");
+  return true;
+}
+
 static bool webGuard(WebServer& server, Middleware::Callback next) {
   std::string path = server.uri().c_str();
   std::string host = server.hostHeader().c_str();
   std::string origin = server.header("Origin").c_str();
-  if (firenet::webguard::requestAllowed(path, host, origin, g_extraHosts)) return next();
+  if (firenet::webguard::requestAllowed(path, host, origin, g_extraHosts)) return webAuth(server, path, next);
   DBG.printf("[web] refused %s (Host \"%s\", Origin \"%s\")\n", path.c_str(), host.c_str(), origin.c_str());
   std::string ip = firenet::networkIP().toString().c_str();
   server.send(403, "application/json", firenet::webguard::refusalJson(host, origin, ip, g_extraHosts).c_str());
@@ -1384,6 +1448,11 @@ static void handleAccess() {
     std::vector<std::pair<std::string, std::string>> kv;
     firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
     for (int i = 0; i < web.args(); i++) if (web.argName(i) != "plain") kv.push_back({web.argName(i).c_str(), web.arg(i).c_str()});
+    // A new password, or "" to remove it. Once one is set, this request carried it (see webAuth).
+    for (const auto& p : kv) if (p.first == "password") {
+      if (p.second.size() > 64) { web.send(400, "application/json", "{\"ok\":false,\"error\":\"password_too_long\"}"); return; }
+      setBridgePassword(String(p.second.c_str()));
+    }
     for (const auto& p : kv) if (p.first == "extra_hosts") {
       String text = p.second.c_str();
       text.replace("\\n", "\n"); text.replace("\\r", "");          // JSON carries the line breaks as "\n"
@@ -1397,7 +1466,8 @@ static void handleAccess() {
   String j = "{\"ok\":true,\"extra_hosts\":[";
   for (size_t i = 0; i < g_extraHosts.size(); i++) j += String(i ? "," : "") + "\"" + g_extraHosts[i].c_str() + "\"";
   j += "],\"max_extra_hosts\":" + String((unsigned)firenet::webguard::MAX_EXTRA_HOSTS);
-  j += ",\"host\":\"" + jsonEscape(String(firenet::webguard::hostName(web.hostHeader().c_str()).c_str())) + "\"}";
+  j += ",\"host\":\"" + jsonEscape(String(firenet::webguard::hostName(web.hostHeader().c_str()).c_str())) + "\"";
+  j += String(",\"password_set\":") + (g_webHa1.length() ? "true" : "false") + "}";
   web.send(200, "application/json", j);
 }
 
@@ -2334,6 +2404,7 @@ void setup() {
 
   ArduinoOTA.setHostname("open-firenet");
   loadOtaPassword();
+  loadWebPassword();
   if (g_otaHash.length() == 64) ArduinoOTA.setPasswordHash(g_otaHash.c_str());
   ArduinoOTA.onEnd([]() { noteRestart(NOTE_UPDATE); });   // the update library restarts the chip by itself
   ArduinoOTA.begin();
@@ -2386,8 +2457,8 @@ void setup() {
   web.on("/log", handleLog);
 
   mqttLoadSettings();
-  static const char* WEB_HEADERS[] = {"Origin"};
-  web.collectHeaders(WEB_HEADERS, 1);
+  static const char* WEB_HEADERS[] = {"Origin", "Authorization"};
+  web.collectHeaders(WEB_HEADERS, 2);
   loadExtraHosts();
   web.addMiddleware(webGuard);
   web.begin();

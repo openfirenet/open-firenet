@@ -1325,6 +1325,19 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       <div style="display:flex;justify-content:flex-end">
         <button type="button" class="power-btn" id="btnSaveAccess" style="padding:8px 16px;font-size:0.9rem" onclick="saveAccess()"></button>
       </div>
+      <h4 id="lblPwTitle" style="margin:8px 0 0"></h4>
+      <p id="lblPwState" style="font-size:0.85rem;color:var(--text-dim);margin:0"></p>
+      <div id="pwForm" style="display:flex;flex-direction:column;gap:8px">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwNew"></span>
+          <input class="input-text" type="password" id="pwNew" maxlength="64" autocomplete="new-password"></label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwConfirm"></span>
+          <input class="input-text" type="password" id="pwConfirm" maxlength="64" autocomplete="new-password"></label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="power-btn" id="btnPwRemove" style="padding:8px 16px;font-size:0.9rem;background:var(--surface-2,transparent)" onclick="savePassword(true)"></button>
+          <span id="pwNote" style="font-size:0.8rem;color:var(--text-dim)"></span>
+          <button type="button" class="power-btn" id="btnPwChange" style="padding:8px 16px;font-size:0.9rem" onclick="savePassword(false)"></button>
+        </div>
+      </div>
     </div>
     </div>
     <div class="bridge-panel" id="bridge-mqtt" style="display:none">
@@ -1918,6 +1931,20 @@ const I18N = {
     accessSave: "Enregistrer",
     accessSaved: "Enregistré ✓",
     accessError: "Échec de l'enregistrement",
+    pwTitle: "Mot de passe",
+    pwOff: "Pas de mot de passe : tout appareil de votre réseau peut ouvrir cette page et utiliser l'API. Vous pouvez en définir un ci-dessous. En cas d'oubli, l'installateur le remplace, la clé branchée en USB sur votre ordinateur.",
+    pwOn: "La page, l'API et les mises à jour sans fil demandent un mot de passe (nom d'utilisateur : admin). Sans HTTPS, les données circulent toujours en clair sur votre réseau ; le mot de passe, lui, n'y passe pas.",
+    pwNew: "Nouveau mot de passe",
+    pwConfirm: "Confirmer",
+    pwChange: "Changer le mot de passe",
+    pwRemove: "Supprimer le mot de passe",
+    pwRemoveConfirm: "Supprimer le mot de passe ? La page et l'API seront ouvertes à tout appareil de votre réseau.",
+    pwMismatch: "Les deux mots de passe diffèrent",
+    pwEmpty: "Saisissez un mot de passe",
+    pwChanged: "Mot de passe changé ✓",
+    pwSet: "Définir le mot de passe",
+    pwSetDone: "Mot de passe défini ✓",
+    pwRemoved: "Mot de passe supprimé ✓",
     mqttSaveFailed: "Non enregistré",
     mqttStatus: { "disabled": "Désactivé", "connected": "Connecté", "connecting": "Connexion…", "waiting for network": "En attente du réseau", "broker unreachable": "Broker injoignable", "refused: wrong user or password": "Refusé : utilisateur ou mot de passe incorrect", "refused by the broker": "Refusé par le broker", "no answer from the broker": "Le broker ne répond pas", "connection lost": "Connexion perdue", "certificate not trusted": "Certificat non reconnu", "secure connection failed": "Échec de la connexion chiffrée" },
     netModePrefix: "Mode : ",
@@ -2298,6 +2325,20 @@ const I18N = {
     accessSave: "Save",
     accessSaved: "Saved ✓",
     accessError: "Could not save",
+    pwTitle: "Password",
+    pwOff: "No password: every device on your network can open this page and use the API. You can set one below. If you forget it, the installer replaces it, with the bridge plugged into your computer by USB.",
+    pwOn: "The page, the API and wireless updates ask for a password (user name: admin). Without HTTPS, the data still travels in clear on your network; the password itself does not.",
+    pwNew: "New password",
+    pwConfirm: "Confirm",
+    pwChange: "Change password",
+    pwRemove: "Remove password",
+    pwRemoveConfirm: "Remove the password? The page and the API will be open to every device on your network.",
+    pwMismatch: "The two passwords differ",
+    pwEmpty: "Enter a password",
+    pwChanged: "Password changed ✓",
+    pwSet: "Set password",
+    pwSetDone: "Password set ✓",
+    pwRemoved: "Password removed ✓",
     mqttSaveFailed: "Not saved",
     mqttStatus: { "disabled": "Disabled", "connected": "Connected", "connecting": "Connecting…", "waiting for network": "Waiting for network", "broker unreachable": "Broker unreachable", "refused: wrong user or password": "Refused: wrong user or password", "refused by the broker": "Refused by the broker", "no answer from the broker": "No answer from the broker", "connection lost": "Connection lost", "certificate not trusted": "Certificate not trusted", "secure connection failed": "Secure connection failed" },
     netModePrefix: "Mode: ",
@@ -2686,6 +2727,20 @@ const I18N = {
     "accessSave": "Salva",
     "accessSaved": "Salvato ✓",
     "accessError": "Salvataggio non riuscito",
+    "pwTitle": "Password",
+    "pwOff": "Nessuna password: ogni dispositivo della rete può aprire questa pagina e usare l'API. Puoi impostarne una qui sotto. Se la dimentichi, l'installer la sostituisce, con il bridge collegato al computer via USB.",
+    "pwOn": "La pagina, l'API e gli aggiornamenti senza fili chiedono una password (nome utente: admin). Senza HTTPS i dati viaggiano comunque in chiaro sulla rete; la password invece no.",
+    "pwNew": "Nuova password",
+    "pwConfirm": "Conferma",
+    "pwChange": "Cambia password",
+    "pwRemove": "Rimuovi password",
+    "pwRemoveConfirm": "Rimuovere la password? La pagina e l'API saranno aperte a ogni dispositivo della rete.",
+    "pwMismatch": "Le due password sono diverse",
+    "pwEmpty": "Inserisci una password",
+    "pwChanged": "Password cambiata ✓",
+    "pwSet": "Imposta password",
+    "pwSetDone": "Password impostata ✓",
+    "pwRemoved": "Password rimossa ✓",
     "mqttSaveFailed": "Non salvato",
     "mqttStatus": {
       "disabled": "Disabilitato",
@@ -3118,6 +3173,20 @@ const I18N = {
     accessSave: "Speichern",
     accessSaved: "Gespeichert ✓",
     accessError: "Speichern fehlgeschlagen",
+    pwTitle: "Passwort",
+    pwOff: "Kein Passwort: Jedes Gerät in Ihrem Netzwerk kann diese Seite öffnen und die API nutzen. Sie können unten eines festlegen. Wenn Sie es vergessen, ersetzt es der Installer, mit dem Stick per USB am Computer.",
+    pwOn: "Die Seite, die API und kabellose Updates verlangen ein Passwort (Benutzername: admin). Ohne HTTPS gehen die Daten weiterhin unverschlüsselt durch Ihr Netzwerk; das Passwort selbst nicht.",
+    pwNew: "Neues Passwort",
+    pwConfirm: "Bestätigen",
+    pwChange: "Passwort ändern",
+    pwRemove: "Passwort entfernen",
+    pwRemoveConfirm: "Passwort entfernen? Die Seite und die API sind dann für jedes Gerät in Ihrem Netzwerk offen.",
+    pwMismatch: "Die beiden Passwörter sind verschieden",
+    pwEmpty: "Passwort eingeben",
+    pwChanged: "Passwort geändert ✓",
+    pwSet: "Passwort festlegen",
+    pwSetDone: "Passwort festgelegt ✓",
+    pwRemoved: "Passwort entfernt ✓",
     mqttSaveFailed: "Nicht gespeichert",
     mqttStatus: { "disabled": "Deaktiviert", "connected": "Verbunden", "connecting": "Verbinde…", "waiting for network": "Warte auf Netzwerk", "broker unreachable": "Broker nicht erreichbar", "refused: wrong user or password": "Abgelehnt: Benutzer oder Passwort falsch", "refused by the broker": "Vom Broker abgelehnt", "no answer from the broker": "Keine Antwort vom Broker", "connection lost": "Verbindung verloren", "certificate not trusted": "Zertifikat nicht vertrauenswürdig", "secure connection failed": "Verschlüsselte Verbindung fehlgeschlagen" },
     netModePrefix: "Modus: ",
@@ -3498,6 +3567,20 @@ const I18N = {
     accessSave: "Guardar",
     accessSaved: "Guardado ✓",
     accessError: "No se pudo guardar",
+    pwTitle: "Contraseña",
+    pwOff: "Sin contraseña: cualquier dispositivo de su red puede abrir esta página y usar la API. Puede definir una abajo. Si la olvida, el instalador la sustituye, con el pincho conectado al ordenador por USB.",
+    pwOn: "La página, la API y las actualizaciones inalámbricas piden una contraseña (usuario: admin). Sin HTTPS, los datos siguen viajando sin cifrar por su red; la contraseña no.",
+    pwNew: "Nueva contraseña",
+    pwConfirm: "Confirmar",
+    pwChange: "Cambiar contraseña",
+    pwRemove: "Quitar contraseña",
+    pwRemoveConfirm: "¿Quitar la contraseña? La página y la API quedarán abiertas a cualquier dispositivo de su red.",
+    pwMismatch: "Las dos contraseñas no coinciden",
+    pwEmpty: "Introduzca una contraseña",
+    pwChanged: "Contraseña cambiada ✓",
+    pwSet: "Definir contraseña",
+    pwSetDone: "Contraseña definida ✓",
+    pwRemoved: "Contraseña quitada ✓",
     mqttSaveFailed: "No guardado",
     mqttStatus: { "disabled": "Desactivado", "connected": "Conectado", "connecting": "Conectando…", "waiting for network": "Esperando la red", "broker unreachable": "Broker inalcanzable", "refused: wrong user or password": "Rechazado: usuario o contraseña incorrectos", "refused by the broker": "Rechazado por el broker", "no answer from the broker": "Sin respuesta del broker", "connection lost": "Conexión perdida", "certificate not trusted": "Certificado no confiable", "secure connection failed": "Fallo en la conexión segura" },
     netModePrefix: "Mode: ",
@@ -3773,6 +3856,11 @@ function applyLang() {
   document.getElementById('lblAccessDesc').textContent = t.accessDesc;
   document.getElementById('lblAccessHosts').textContent = t.accessHosts;
   document.getElementById('btnSaveAccess').textContent = t.accessSave;
+  document.getElementById('lblPwTitle').textContent = t.pwTitle;
+  document.getElementById('lblPwNew').textContent = t.pwNew;
+  document.getElementById('lblPwConfirm').textContent = t.pwConfirm;
+  document.getElementById('btnPwRemove').textContent = t.pwRemove;
+  showPasswordState();
   if (lastRefusal) showRefused(lastRefusal);
   setLbl('btnDiagFile', t.diagFile);
   document.getElementById('lblDiagFileHint').textContent = t.diagFileHint;
@@ -4154,6 +4242,8 @@ async function loadAccess() {
     const a = await r.json();
     const box = document.getElementById('accessHosts');
     if (document.activeElement !== box) box.value = (a.extra_hosts || []).join('\n');
+    passwordSet = a.password_set === true;
+    showPasswordState();
   } catch (e) { /* the page keeps working without it */ }
 }
 // Wi-Fi power saving switch of the Bridge tab; a change is saved and applied at once.
@@ -4227,6 +4317,31 @@ async function saveAccess() {
   btn.textContent = ok ? t.accessSaved : t.accessError;
   btn.style.background = ok ? 'var(--green)' : 'var(--amber)';
   _accessSaveTimer = setTimeout(() => { btn.textContent = (I18N[curLang] || I18N.en).accessSave; btn.style.background = ''; }, 2500);
+}
+// Password of the page and the API (issue #183). This page sets, changes or removes it (once one is set, the page
+// asked for it); the installer replaces it over USB. The browser asks for the new one at the next request.
+let passwordSet = false;
+function showPasswordState() {
+  const t = I18N[curLang] || I18N.en;
+  document.getElementById('lblPwState').textContent = passwordSet ? t.pwOn : t.pwOff;
+  document.getElementById('btnPwChange').textContent = passwordSet ? t.pwChange : t.pwSet;
+  document.getElementById('btnPwRemove').style.visibility = passwordSet ? 'visible' : 'hidden';
+}
+async function savePassword(remove) {
+  const t = I18N[curLang] || I18N.en, note = document.getElementById('pwNote');
+  const a = document.getElementById('pwNew').value, b = document.getElementById('pwConfirm').value;
+  if (remove) { if (!confirm(t.pwRemoveConfirm)) return; }
+  else if (!a) { note.textContent = t.pwEmpty; return; }
+  else if (a !== b) { note.textContent = t.pwMismatch; return; }
+  let ok = false;
+  try {
+    // Form encoding: the bridge decodes it fully, whatever characters the password holds.
+    const r = await fetch('/api/access', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                                          body: new URLSearchParams({password: remove ? '' : a}).toString()});
+    ok = r.ok;
+  } catch (e) { ok = false; }
+  note.textContent = ok ? (remove ? t.pwRemoved : passwordSet ? t.pwChanged : t.pwSetDone) : t.accessError;
+  if (ok) { document.getElementById('pwNew').value = ''; document.getElementById('pwConfirm').value = ''; setTimeout(() => location.reload(), 1200); }
 }
 // The API refused this page because of the name it was opened under: say so, with the address that always works.
 let lastRefusal = null;
