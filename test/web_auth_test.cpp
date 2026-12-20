@@ -85,6 +85,12 @@ int main() {
   for (uint32_t ip = 1; ip <= 20; ip++) t.failed(ip, ip);   // more addresses than slots: no crash, the newest are kept
   for (int i = 0; i < Throttle::MAX_FAILS - 1; i++) t.failed(20, 21);
   check(t.lockedFor(20, 21) > 0, "a new address is still counted when the table is full");
+  {
+    Throttle w;   // a lock taken late, then the clock goes back to zero: the old lock must not come back
+    for (int i = 0; i < Throttle::MAX_FAILS; i++) w.failed(a, 4000000);
+    check(w.lockedFor(a, 4000000) == Throttle::LOCK_FIRST, "locked late in the clock");
+    check(w.lockedFor(a, 5) == 0, "a clock gone back does not bring the lock back");
+  }
 
   std::printf("web auth: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

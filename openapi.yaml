@@ -379,6 +379,10 @@ paths:
               schema: { $ref: "#/components/schemas/Access" }
         "400":
           description: "`password_too_long`: more than 64 characters"
+        "403":
+          description: "`update_password_required`: an update password is set and `current_password` is missing or wrong"
+        "429":
+          description: "`too_many_attempts`: 5 wrong update passwords in a row from this address; `Retry-After` gives the wait in seconds"
   /api/display:
     get:
       tags: [Bridge]
@@ -669,6 +673,8 @@ components:
         max_extra_hosts: { type: integer }
         host: { type: string, description: Name this request was addressed to }
         password_set: { type: boolean, description: "The page and the API ask for a password (firmware 6.0)" }
+        update_password_set: { type: boolean, description: "Wireless updates ask for a password. While the page has none, a new password must come with `current_password`" }
+        restart: { type: boolean, description: "Present and true when the bridge restarts after this answer: the password was removed while wireless updates used it, and they keep it until a restart" }
     AccessChange:
       type: object
       properties:
@@ -677,7 +683,10 @@ components:
           description: "One domain per line (commas and spaces also separate them); an empty text removes them all. An entry needs at least one dot inside (`example.org`, not `org`), and also covers the names under it. At most 8 entries of 63 characters; entries that do not fit these rules are dropped."
         password:
           type: string
-          description: "New password of the page, the API and wireless updates; an empty text removes it. Only once a password is set. Send it form-encoded when it holds quotes or backslashes."
+          description: "New password of the page, the API and wireless updates; an empty text removes it. Send it form-encoded when it holds quotes or backslashes."
+        current_password:
+          type: string
+          description: "The current update password, needed with `password` while an update password is set (with the installer) and the page has none"
     Health:
       type: object
       description: How the bridge itself is doing. The counters live in memory and restart from zero at each boot. Also published over MQTT under `<base>/health/<name>`, except `stove_last_frame_seconds`.

@@ -1328,6 +1328,8 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       <h4 id="lblPwTitle" style="margin:8px 0 0"></h4>
       <p id="lblPwState" style="font-size:0.85rem;color:var(--text-dim);margin:0"></p>
       <div id="pwForm" style="display:flex;flex-direction:column;gap:8px">
+        <label id="pwCurrentRow" style="display:none;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwCurrent"></span>
+          <input class="input-text" type="password" id="pwCurrent" maxlength="64" autocomplete="current-password"></label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwNew"></span>
           <input class="input-text" type="password" id="pwNew" maxlength="64" autocomplete="new-password"></label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwConfirm"></span>
@@ -1942,6 +1944,10 @@ const I18N = {
     pwMismatch: "Les deux mots de passe diffèrent",
     pwEmpty: "Saisissez un mot de passe",
     pwChanged: "Mot de passe changé ✓",
+    pwCurrent: "Mot de passe de mise à jour actuel (défini avec l'installateur)",
+    pwCurrentWrong: "Mot de passe de mise à jour incorrect",
+    pwTooMany: "Trop d'essais : réessayez dans quelques minutes",
+    pwRemovedRestart: "Mot de passe supprimé ✓ La clé redémarre…",
     pwSet: "Définir le mot de passe",
     pwSetDone: "Mot de passe défini ✓",
     pwRemoved: "Mot de passe supprimé ✓",
@@ -2336,6 +2342,10 @@ const I18N = {
     pwMismatch: "The two passwords differ",
     pwEmpty: "Enter a password",
     pwChanged: "Password changed ✓",
+    pwCurrent: "Current update password (set with the installer)",
+    pwCurrentWrong: "Wrong update password",
+    pwTooMany: "Too many attempts: try again in a few minutes",
+    pwRemovedRestart: "Password removed ✓ The bridge restarts…",
     pwSet: "Set password",
     pwSetDone: "Password set ✓",
     pwRemoved: "Password removed ✓",
@@ -2738,6 +2748,10 @@ const I18N = {
     "pwMismatch": "Le due password sono diverse",
     "pwEmpty": "Inserisci una password",
     "pwChanged": "Password cambiata ✓",
+    "pwCurrent": "Password di aggiornamento attuale (impostata con l'installer)",
+    "pwCurrentWrong": "Password di aggiornamento errata",
+    "pwTooMany": "Troppi tentativi: riprova tra qualche minuto",
+    "pwRemovedRestart": "Password rimossa ✓ Il bridge si riavvia…",
     "pwSet": "Imposta password",
     "pwSetDone": "Password impostata ✓",
     "pwRemoved": "Password rimossa ✓",
@@ -3184,6 +3198,10 @@ const I18N = {
     pwMismatch: "Die beiden Passwörter sind verschieden",
     pwEmpty: "Passwort eingeben",
     pwChanged: "Passwort geändert ✓",
+    pwCurrent: "Aktuelles Update-Passwort (mit dem Installer festgelegt)",
+    pwCurrentWrong: "Falsches Update-Passwort",
+    pwTooMany: "Zu viele Versuche: in einigen Minuten erneut versuchen",
+    pwRemovedRestart: "Passwort entfernt ✓ Der Stick startet neu…",
     pwSet: "Passwort festlegen",
     pwSetDone: "Passwort festgelegt ✓",
     pwRemoved: "Passwort entfernt ✓",
@@ -3578,6 +3596,10 @@ const I18N = {
     pwMismatch: "Las dos contraseñas no coinciden",
     pwEmpty: "Introduzca una contraseña",
     pwChanged: "Contraseña cambiada ✓",
+    pwCurrent: "Contraseña de actualización actual (definida con el instalador)",
+    pwCurrentWrong: "Contraseña de actualización incorrecta",
+    pwTooMany: "Demasiados intentos: vuelva a intentarlo en unos minutos",
+    pwRemovedRestart: "Contraseña eliminada ✓ El pincho se reinicia…",
     pwSet: "Definir contraseña",
     pwSetDone: "Contraseña definida ✓",
     pwRemoved: "Contraseña quitada ✓",
@@ -3859,6 +3881,7 @@ function applyLang() {
   document.getElementById('lblPwTitle').textContent = t.pwTitle;
   document.getElementById('lblPwNew').textContent = t.pwNew;
   document.getElementById('lblPwConfirm').textContent = t.pwConfirm;
+  document.getElementById('lblPwCurrent').textContent = t.pwCurrent;
   document.getElementById('btnPwRemove').textContent = t.pwRemove;
   showPasswordState();
   if (lastRefusal) showRefused(lastRefusal);
@@ -4243,6 +4266,7 @@ async function loadAccess() {
     const box = document.getElementById('accessHosts');
     if (document.activeElement !== box) box.value = (a.extra_hosts || []).join('\n');
     passwordSet = a.password_set === true;
+    updatePasswordSet = a.update_password_set === true;
     showPasswordState();
   } catch (e) { /* the page keeps working without it */ }
 }
@@ -4320,12 +4344,14 @@ async function saveAccess() {
 }
 // Password of the page and the API (issue #183). This page sets, changes or removes it (once one is set, the page
 // asked for it); the installer replaces it over USB. The browser asks for the new one at the next request.
-let passwordSet = false;
+let passwordSet = false, updatePasswordSet = false;
 function showPasswordState() {
   const t = I18N[curLang] || I18N.en;
   document.getElementById('lblPwState').textContent = passwordSet ? t.pwOn : t.pwOff;
   document.getElementById('btnPwChange').textContent = passwordSet ? t.pwChange : t.pwSet;
   document.getElementById('btnPwRemove').style.visibility = passwordSet ? 'visible' : 'hidden';
+  // An update password set with the installer, none for the page yet: the bridge asks for the update password first.
+  document.getElementById('pwCurrentRow').style.display = !passwordSet && updatePasswordSet ? 'flex' : 'none';
 }
 async function savePassword(remove) {
   const t = I18N[curLang] || I18N.en, note = document.getElementById('pwNote');
@@ -4333,15 +4359,23 @@ async function savePassword(remove) {
   if (remove) { if (!confirm(t.pwRemoveConfirm)) return; }
   else if (!a) { note.textContent = t.pwEmpty; return; }
   else if (a !== b) { note.textContent = t.pwMismatch; return; }
-  let ok = false;
+  let ok = false, err = '', restart = false;
   try {
     // Form encoding: the bridge decodes it fully, whatever characters the password holds.
+    const body = {password: remove ? '' : a};
+    if (!passwordSet && updatePasswordSet) body.current_password = document.getElementById('pwCurrent').value;
     const r = await fetch('/api/access', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-                                          body: new URLSearchParams({password: remove ? '' : a}).toString()});
+                                          body: new URLSearchParams(body).toString()});
     ok = r.ok;
+    const j = await r.json().catch(() => ({}));
+    err = j.error || ''; restart = j.restart === true;
   } catch (e) { ok = false; }
-  note.textContent = ok ? (remove ? t.pwRemoved : passwordSet ? t.pwChanged : t.pwSetDone) : t.accessError;
-  if (ok) { document.getElementById('pwNew').value = ''; document.getElementById('pwConfirm').value = ''; setTimeout(() => location.reload(), 1200); }
+  note.textContent = ok ? (remove ? (restart ? t.pwRemovedRestart : t.pwRemoved) : passwordSet ? t.pwChanged : t.pwSetDone)
+                   : err === 'update_password_required' ? t.pwCurrentWrong : err === 'too_many_attempts' ? t.pwTooMany : t.accessError;
+  if (ok) {
+    for (const id of ['pwNew', 'pwConfirm', 'pwCurrent']) document.getElementById(id).value = '';
+    setTimeout(() => location.reload(), restart ? 10000 : 1200);   // after a restart, the bridge needs a few seconds
+  }
 }
 // The API refused this page because of the name it was opened under: say so, with the address that always works.
 let lastRefusal = null;

@@ -34,6 +34,7 @@
 #include "firenet_crash.h"
 #include "esp_core_dump.h"   // summary of the last crash, left in flash by the chip
 #include "esp_app_desc.h"
+#include "esp_timer.h"   // 64-bit microseconds since boot: the clock of the password checks
 #include "firenet_mac.h"
 #include "mbedtls/sha256.h"
 #include "firenet_mqtt.h"
@@ -995,7 +996,7 @@ static void loadOtaPassword() {
   if (g_otaHash.length() != 64) g_otaHash = "";
 }
 // Password of the page and the API (issue #183). It is set from the page (POST /api/access, which then asks for the
-// current one) or over USB (SETWEBPASS, sent by the installer). USB always works, so a forgotten password, or one set
+// current one, or for the current update password when only that one is set) or over USB (SETWEBPASS, sent by the installer). USB always works, so a forgotten password, or one set
 // by someone else on the network, can be replaced or removed there.
 static void loadWebPassword() {
   prefs.begin("firenet", true);
@@ -1004,6 +1005,16 @@ static void loadWebPassword() {
   if (!firenet::webauth::isHa1(g_webHa1.c_str())) g_webHa1 = "";
   char key[17]; snprintf(key, sizeof key, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
   g_webNonces.key = key;                                  // new at each start: the nonces of the previous one are refused
+}
+// Seconds since boot for the password checks. millis() wraps after 49.7 days, which would bring back an expired lock;
+// this one wraps after 136 years.
+static uint32_t uptimeSeconds() { return (uint32_t)(esp_timer_get_time() / 1000000ULL); }
+// True once ArduinoOTA was given a password hash. It has no way to drop it: only a restart does.
+static bool g_otaHashApplied = false;
+static void applyOtaHash() {
+  if (g_otaHash.length() != 64) return;
+  ArduinoOTA.setPasswordHash(g_otaHash.c_str());
+  g_otaHashApplied = true;
 }
 static String sha256Hex(const String& text);
 // One password for the page, the API and wireless updates: sets both, or removes both when `pass` is empty.
@@ -1014,7 +1025,7 @@ static void setBridgePassword(const String& pass) {
   if (g_webHa1.length()) prefs.putString("web_ha1", g_webHa1); else prefs.remove("web_ha1");
   if (g_otaHash.length() == 64) prefs.putString("ota_hash", g_otaHash); else prefs.remove("ota_hash");
   prefs.end();
-  if (g_otaHash.length() == 64) ArduinoOTA.setPasswordHash(g_otaHash.c_str());
+  applyOtaHash();
 }
 static String sha256Hex(const String& text) {
   uint8_t digest[32];
@@ -1049,7 +1060,7 @@ static bool applySetOtaPass(const String& line, Print& out) {
   prefs.begin("firenet", false);
   if (g_otaHash.length() == 64) prefs.putString("ota_hash", g_otaHash); else prefs.remove("ota_hash");
   prefs.end();
-  if (g_otaHash.length() == 64) ArduinoOTA.setPasswordHash(g_otaHash.c_str());
+  applyOtaHash();
   const char* what = pass.length() > 0 ? "password set" : "password removed, effective after restart";
   DBG.printf("[ota] SETOTAPASS OK %s\n", what);
   if ((Print*)&out != (Print*)&DBG) { out.printf("[ota] SETOTAPASS OK %s\r\n", what); out.flush(); }
@@ -1057,7 +1068,8 @@ static bool applySetOtaPass(const String& line, Print& out) {
 }
 
 //   SETWEBPASS:<password>   sets the password of the page, the API and wireless updates (issue #183); an empty
-// password removes it from all three. Applied at once (the removal of the update password: at the next restart).
+// password removes it from all three. Applied at once, except the removal for wireless updates: ArduinoOTA keeps the
+// old password until the next restart (not done here, so that the installer keeps its port).
 static bool applySetWebPass(const String& line, Print& out) {
   if (!line.startsWith("SETWEBPASS:")) return false;
   String pass = line.substring(11);
@@ -1364,7 +1376,7 @@ static void loadExtraHosts() {
 static bool webAuth(WebServer& server, const std::string& path, Middleware::Callback next) {
   using namespace firenet::webauth;
   if (!g_webHa1.length() || !protectedPath(path)) return next();
-  const uint32_t now = millis() / 1000, ip = (uint32_t)server.client().remoteIP();
+  const uint32_t now = uptimeSeconds(), ip = (uint32_t)server.client().remoteIP();
   if (uint32_t wait = g_webThrottle.lockedFor(ip, now)) {
     server.sendHeader("Retry-After", String(wait));
     server.send(429, "application/json", "{\"error\":\"too_many_attempts\",\"retry_after\":" + String(wait) + "}");
@@ -1444,6 +1456,7 @@ static void handleWifiPowerSaving() {
 }
 
 static void handleAccess() {
+  bool restart = false;
   if (web.method() == HTTP_POST) {
     std::vector<std::pair<std::string, std::string>> kv;
     firenet::jsonPairs(web.hasArg("plain") ? web.arg("plain").c_str() : "", kv);
@@ -1451,7 +1464,29 @@ static void handleAccess() {
     // A new password, or "" to remove it. Once one is set, this request carried it (see webAuth).
     for (const auto& p : kv) if (p.first == "password") {
       if (p.second.size() > 64) { web.send(400, "application/json", "{\"ok\":false,\"error\":\"password_too_long\"}"); return; }
+      // An update password set over USB (firmware 4.0 to 5.x, which never let the network change it) while the page
+      // has none: webAuth let this request through, so it must carry the current update password. Without it, any
+      // device on the network could replace or remove that password and then send its own firmware.
+      if (!g_webHa1.length() && g_otaHash.length() == 64) {
+        const uint32_t now = uptimeSeconds(), ip = (uint32_t)web.client().remoteIP();
+        if (uint32_t wait = g_webThrottle.lockedFor(ip, now)) {
+          web.sendHeader("Retry-After", String(wait));
+          web.send(429, "application/json", "{\"ok\":false,\"error\":\"too_many_attempts\",\"retry_after\":" + String(wait) + "}");
+          return;
+        }
+        String current;
+        for (const auto& c : kv) if (c.first == "current_password") current = c.second.c_str();
+        if (!firenet::webauth::sameText(sha256Hex(current).c_str(), g_otaHash.c_str())) {
+          g_webThrottle.failed(ip, now);
+          DBG.printf("[web] wrong update password from %s\n", web.client().remoteIP().toString().c_str());
+          web.send(403, "application/json", "{\"ok\":false,\"error\":\"update_password_required\"}");
+          return;
+        }
+        g_webThrottle.granted(ip);
+      }
       setBridgePassword(String(p.second.c_str()));
+      // Removed while wireless updates used it: ArduinoOTA keeps asking for it until a restart, so restart now.
+      restart = p.second.empty() && g_otaHashApplied;
     }
     for (const auto& p : kv) if (p.first == "extra_hosts") {
       String text = p.second.c_str();
@@ -1467,8 +1502,11 @@ static void handleAccess() {
   for (size_t i = 0; i < g_extraHosts.size(); i++) j += String(i ? "," : "") + "\"" + g_extraHosts[i].c_str() + "\"";
   j += "],\"max_extra_hosts\":" + String((unsigned)firenet::webguard::MAX_EXTRA_HOSTS);
   j += ",\"host\":\"" + jsonEscape(String(firenet::webguard::hostName(web.hostHeader().c_str()).c_str())) + "\"";
-  j += String(",\"password_set\":") + (g_webHa1.length() ? "true" : "false") + "}";
-  web.send(200, "application/json", j);
+  j += String(",\"password_set\":") + (g_webHa1.length() ? "true" : "false");
+  j += String(",\"update_password_set\":") + (g_otaHash.length() == 64 ? "true" : "false");
+  if (restart) j += ",\"restart\":true";
+  web.send(200, "application/json", j + "}");
+  if (restart) { delay(300); restartBecause(NOTE_USER); }
 }
 
 // Applies commanded name/value pairs (any name accepted by firenet_api.h) to the stove; shared by the REST API and
@@ -2405,7 +2443,7 @@ void setup() {
   ArduinoOTA.setHostname("open-firenet");
   loadOtaPassword();
   loadWebPassword();
-  if (g_otaHash.length() == 64) ArduinoOTA.setPasswordHash(g_otaHash.c_str());
+  applyOtaHash();
   ArduinoOTA.onEnd([]() { noteRestart(NOTE_UPDATE); });   // the update library restarts the chip by itself
   ArduinoOTA.begin();
   g_updater = new firenet::Updater(OPENFIRENET_VERSION, stoveStateName, []() { noteRestart(NOTE_UPDATE); });

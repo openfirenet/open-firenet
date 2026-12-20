@@ -204,7 +204,8 @@ struct Throttle {
   // Seconds left before this address may try again; 0 when it may.
   uint32_t lockedFor(uint32_t ip, uint32_t now) {
     Slot* s = find(ip);
-    return s && s->until > now ? s->until - now : 0;
+    // A lock never lasts more than LOCK_MAX: a longer wait means the clock went back, and the lock is over.
+    return s && s->until > now && s->until - now <= LOCK_MAX ? s->until - now : 0;
   }
   void failed(uint32_t ip, uint32_t now) {
     Slot* s = find(ip);
