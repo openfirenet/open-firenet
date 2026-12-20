@@ -12,6 +12,9 @@
 - The bridge's screen names the stove's error and warning in its alert (for example "Not ignited", "Door open", "Flue gas flap open") instead of a code or only the pellet lid. (#189)
 - The stove error banner of the web page names every error the stove reports, also on firmware 2.26 to 2.29 (where it named only "pellet tank empty" and showed the others as a number), with the same words as the Home Assistant integration. (openfirenet/open-firenet-ha#88)
 
+### Fixes
+- The exchange log (`/log`) and the diagnostic file no longer hold the Wi-Fi network and password, or the update password, sent over USB by the installer.
+
 ## v5.4.0 (2026-12-10)
 
 ### New

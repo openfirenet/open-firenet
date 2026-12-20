@@ -97,7 +97,23 @@ inline std::vector<std::string> parseStatusFrame(const std::string& buf,
 // ------------------------------------------------------------- §5.4 Log sanitization
 // Redacts the WiFi password (field 17 wpa2) in status frames
 // to prevent accidental exposure of private credentials when sharing diagnostic logs.
-inline std::string sanitizeForLog(const std::string& msg) {
+// Also hides what follows the USB setup commands (SETWIFI, SETOTAPASS, SETWEBPASS), whose bytes reach the stove link
+// before the bridge reads them as a command: the Wi-Fi network and passwords never enter the log.
+inline std::string redactSetupCommands(std::string msg) {
+  static const char* const COMMANDS[] = {"SETWIFI:", "SETOTAPASS:", "SETWEBPASS:"};
+  for (const char* cmd : COMMANDS) {
+    const size_t len = std::char_traits<char>::length(cmd);
+    for (size_t at = msg.find(cmd); at != std::string::npos; at = msg.find(cmd, at + len)) {
+      size_t from = at + len, to = msg.find_first_of("\r\n", from);
+      if (to == std::string::npos) to = msg.size();
+      if (to > from) msg.replace(from, to - from, "********");
+    }
+  }
+  return msg;
+}
+
+inline std::string sanitizeForLog(const std::string& raw) {
+  const std::string msg = redactSetupCommands(raw);
   if (msg.find("STATUS=0;") == std::string::npos &&
       msg.find("STATUS") == std::string::npos) {
     return msg;

@@ -1185,8 +1185,10 @@ static void handleSerialProvisioning() {
   static String stoveLine;
   while (STOVE.available()) {
     uint8_t b = (uint8_t)STOVE.read();
-    if (g_link) g_link->onByte(b);
-    if (g_v0) g_v0->onByte(b);
+    // Past the name of a setup command that carries a secret, the bytes stay out of the stove link and its log.
+    const bool secret = stoveLine.startsWith("SETWIFI:") || stoveLine.startsWith("SETOTAPASS:") || stoveLine.startsWith("SETWEBPASS:");
+    if (g_link && !secret) g_link->onByte(b);
+    if (g_v0 && !secret) g_v0->onByte(b);
     char c = (char)b;
     if (c == '\n' || c == '\r') {
       if (stoveLine.length() > 0) {
