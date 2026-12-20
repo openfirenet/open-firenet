@@ -98,6 +98,9 @@ jobs:
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
 
+      - name: Install the pellet extension library
+        run: arduino-cli lib install "VL53L0X@1.3.1"
+
       - name: Compile ESP32-S3 Sketch (Standard & PSRAM)
         run: |
           mkdir -p .build .build-psram ~/.arduino15/build-cache
@@ -113,15 +116,12 @@ jobs:
             --output-dir .build-psram \
             open-firenet/open-firenet.ino
 
-      - name: Install Pellet Extension Library
-        run: arduino-cli lib install "VL53L0X"
-
-      - name: Compile ESP32-S3 Sketch (Pellet Extension)
+      - name: Compile ESP32-S3 Sketch (without the pellet extension)
         run: |
-          mkdir -p .build-pellet ~/.arduino15/build-cache
+          mkdir -p .build-nopellet ~/.arduino15/build-cache
           arduino-cli compile \
             --fqbn esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,FlashSize=4M,PartitionScheme=min_spiffs \
-            --build-property "compiler.cpp.extra_flags=-DFIRENET_EXT_PELLET=1" \
+            --build-property "compiler.cpp.extra_flags=-DFIRENET_EXT_PELLET=0" \
             --build-cache-path ~/.arduino15/build-cache \
-            --output-dir .build-pellet \
+            --output-dir .build-nopellet \
             open-firenet/open-firenet.ino
