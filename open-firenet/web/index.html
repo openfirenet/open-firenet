@@ -693,7 +693,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
 .state-icon-box .ic { width: 30px; height: 30px; }
 .state-icon-box.active { color: #f97316; }
 .mode-btn .m-icon .ic { width: 1.5rem; height: 1.5rem; }
-#refusedBanner .ic, #linkHintBanner .ic, #hopperLidBanner .ic { color: var(--amber); }
+#refusedBanner .ic, #linkHintBanner .ic, #stoveWarningBanner .ic { color: var(--amber); }
 #stoveErrorBanner .ic { color: #ef4444; }
 #apBanner .ic { color: var(--blue); }
 /* Colour trial: one hue per icon, filled for the "solid" shapes */
@@ -802,10 +802,10 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
     </div>
   </div>
 
-  <div id="hopperLidBanner" style="display:none;background:rgba(245,158,11,0.15);border:1px solid var(--amber);border-radius:10px;padding:12px 16px;font-size:0.9rem;align-items:center;gap:12px">
+  <div id="stoveWarningBanner" style="display:none;background:rgba(245,158,11,0.15);border:1px solid var(--amber);border-radius:10px;padding:12px 16px;font-size:0.9rem;align-items:center;gap:12px">
     <span class="ic-slot ic-lg" data-ic="triangle-alert"></span>
     <div>
-      <b id="hopperLidBannerTitle">Trappe du réservoir à pellets ouverte</b>
+      <b id="stoveWarningBannerTitle"></b>
     </div>
   </div>
 
@@ -1929,7 +1929,8 @@ const I18N = {
     scanError: "Erreur lors du scan WiFi",
     apBannerTitle: "Mode Point d'Accès actif",
     apBannerDesc: "Sélectionnez votre réseau WiFi ci-dessous pour connecter Open Firenet à votre box.",
-    hopperLidBannerTitle: "Trappe du réservoir à pellets ouverte",
+    stoveWarningTitle: "Avertissement du poêle",
+    stoveWarnings: { flue_gas_flap: "Clapet des fumées ouvert", not_in_position: "Poêle pas en position", flaps_open: "Clapet anti-retour de flamme ou clapet des fumées ouvert", air_flaps_calibrating: "Étalonnage des volets d'air", low_pressure: "Dépression insuffisante", lid_or_door_open: "Trappe du réservoir ou porte ouverte", door_open: "Porte ouverte", lid_open: "Trappe du réservoir à pellets ouverte", room_sensor_lost: "Signal de la sonde d'ambiance perdu" },
     stoveErrorTitle: "Erreur du poêle",
     stoveErrorCode: "Code",
     stoveErrors: { display_communication: "Pas de communication avec l'écran tactile", overheated: "Poêle en surchauffe (limiteur de sécurité)", not_in_position: "Poêle pas en position", flue_fan: "Ventilateur de fumées défectueux", low_pressure: "Dépression insuffisante", pressure_sensor: "Capteur de pression défectueux", air_flaps: "Volets d'air défectueux", insertion_motor: "Moteur d'insertion défectueux", discharge_motor: "Moteur de la vis défectueux", flaps: "Défaut du clapet anti-retour de flamme ou du clapet des fumées", flame_sensor: "Sonde de flamme défectueuse", grate: "Grille défectueuse", lid_or_door_open: "Trappe du réservoir ou porte ouverte", door_open: "Porte ouverte", lid_open: "Trappe du réservoir ouverte", not_ignited: "Pas d'allumage", combustion_sensor: "Sonde de la chambre de combustion défectueuse", room_sensor: "Défaut de la sonde d'ambiance", no_pellets: "Réservoir de pellets vide", air_flaps_communication: "Pas de communication avec les volets d'air", insertion_motor_communication: "Pas de communication avec le moteur d'insertion", discharge_motor_communication: "Pas de communication avec le moteur de la vis", insertion_motor_blocked: "Moteur d'insertion bloqué", discharge_motor_blocked: "Moteur de la vis bloqué" },
@@ -2308,7 +2309,8 @@ const I18N = {
     scanError: "Error scanning WiFi",
     apBannerTitle: "Access Point mode active",
     apBannerDesc: "Select your WiFi network below to connect Open Firenet to your router.",
-    hopperLidBannerTitle: "Pellet hopper lid open",
+    stoveWarningTitle: "Stove warning",
+    stoveWarnings: { flue_gas_flap: "Flue gas flap open", not_in_position: "Stove not in position", flaps_open: "Burn-back or flue gas flap open", air_flaps_calibrating: "Air flaps calibrating", low_pressure: "Not enough low pressure", lid_or_door_open: "Pellet lid or door open", door_open: "Door open", lid_open: "Pellet hopper lid open", room_sensor_lost: "Room sensor signal lost" },
     stoveErrorTitle: "Stove error",
     stoveErrorCode: "Code",
     stoveErrors: { display_communication: "No communication with the touch display", overheated: "Stove overheated (safety limiter)", not_in_position: "Stove not in position", flue_fan: "Flue fan defect", low_pressure: "Not enough low pressure", pressure_sensor: "Pressure sensor defect", air_flaps: "Air flaps defect", insertion_motor: "Insertion motor defect", discharge_motor: "Auger motor defect", flaps: "Burn-back or flue gas flap fault", flame_sensor: "Flame sensor defect", grate: "Grate defect", lid_or_door_open: "Pellet lid or door open", door_open: "Door open", lid_open: "Pellet lid open", not_ignited: "Not ignited", combustion_sensor: "Combustion chamber sensor defect", room_sensor: "Room sensor fault", no_pellets: "Pellet tank empty", air_flaps_communication: "No communication with the air flaps", insertion_motor_communication: "No communication with the insertion motor", discharge_motor_communication: "No communication with the auger motor", insertion_motor_blocked: "Insertion motor blocked", discharge_motor_blocked: "Auger motor blocked" },
@@ -2707,7 +2709,8 @@ const I18N = {
     "scanError": "Errore nella ricerca Wi-Fi",
     "apBannerTitle": "Modalità Access Point attiva",
     "apBannerDesc": "Seleziona la tua rete Wi-Fi qui sotto per connettere Open Firenet al router.",
-    "hopperLidBannerTitle": "Coperchio del serbatoio pellet aperto",
+    "stoveWarningTitle": "Avviso della stufa",
+    "stoveWarnings": { "flue_gas_flap": "Serranda fumi aperta", "not_in_position": "Stufa non in posizione", "flaps_open": "Serranda antiritorno di fiamma o serranda fumi aperta", "air_flaps_calibrating": "Calibrazione delle serrande dell'aria", "low_pressure": "Depressione insufficiente", "lid_or_door_open": "Coperchio del serbatoio o porta aperti", "door_open": "Porta aperta", "lid_open": "Coperchio del serbatoio pellet aperto", "room_sensor_lost": "Segnale del sensore ambiente perso" },
     "stoveErrorTitle": "Errore della stufa",
     "stoveErrorCode": "Codice",
     "stoveErrors": { "display_communication": "Nessuna comunicazione con il display touch", "overheated": "Stufa surriscaldata (limitatore di sicurezza)", "not_in_position": "Stufa non in posizione", "flue_fan": "Estrattore fumi difettoso", "low_pressure": "Depressione insufficiente", "pressure_sensor": "Sensore di pressione difettoso", "air_flaps": "Serrande dell'aria difettose", "insertion_motor": "Motore di inserimento difettoso", "discharge_motor": "Motore della coclea difettoso", "flaps": "Guasto della serranda antiritorno di fiamma o della serranda fumi", "flame_sensor": "Sensore di fiamma difettoso", "grate": "Griglia difettosa", "lid_or_door_open": "Coperchio del serbatoio o porta aperti", "door_open": "Porta aperta", "lid_open": "Coperchio del serbatoio aperto", "not_ignited": "Mancata accensione", "combustion_sensor": "Sensore della camera di combustione difettoso", "room_sensor": "Guasto del sensore ambiente", "no_pellets": "Serbatoio pellet vuoto", "air_flaps_communication": "Nessuna comunicazione con le serrande dell'aria", "insertion_motor_communication": "Nessuna comunicazione con il motore di inserimento", "discharge_motor_communication": "Nessuna comunicazione con il motore della coclea", "insertion_motor_blocked": "Motore di inserimento bloccato", "discharge_motor_blocked": "Motore della coclea bloccato" },
@@ -3126,7 +3129,8 @@ const I18N = {
     scanError: "Fehler beim WLAN-Scan",
     apBannerTitle: "Access Point Modus aktiv",
     apBannerDesc: "Wählen Sie unten Ihr WLAN aus, um Open Firenet mit Ihrem Router zu verbinden.",
-    hopperLidBannerTitle: "Pelletbehälter-Deckel offen",
+    stoveWarningTitle: "Ofenwarnung",
+    stoveWarnings: { flue_gas_flap: "Rauchgasklappe offen", not_in_position: "Ofen nicht in Position", flaps_open: "Rückbrandklappe oder Rauchgasklappe offen", air_flaps_calibrating: "Luftklappen werden kalibriert", low_pressure: "Zu wenig Unterdruck", lid_or_door_open: "Pelletbehälter-Deckel oder Tür offen", door_open: "Tür offen", lid_open: "Pelletbehälter-Deckel offen", room_sensor_lost: "Raumfühler-Signal verloren" },
     stoveErrorTitle: "Ofenfehler",
     stoveErrorCode: "Code",
     stoveErrors: { display_communication: "Keine Kommunikation mit dem Touch-Display", overheated: "Ofen überhitzt (Sicherheitsbegrenzer)", not_in_position: "Ofen nicht in Position", flue_fan: "Rauchsauger defekt", low_pressure: "Zu wenig Unterdruck", pressure_sensor: "Drucksensor defekt", air_flaps: "Luftklappen defekt", insertion_motor: "Einschubmotor defekt", discharge_motor: "Schneckenmotor defekt", flaps: "Störung Rückbrandklappe oder Rauchgasklappe", flame_sensor: "Flammfühler defekt", grate: "Rost defekt", lid_or_door_open: "Pelletbehälter-Deckel oder Tür offen", door_open: "Tür offen", lid_open: "Pelletbehälter-Deckel offen", not_ignited: "Nicht gezündet", combustion_sensor: "Brennraumfühler defekt", room_sensor: "Störung Raumfühler", no_pellets: "Pelletbehälter leer", air_flaps_communication: "Keine Kommunikation mit den Luftklappen", insertion_motor_communication: "Keine Kommunikation mit dem Einschubmotor", discharge_motor_communication: "Keine Kommunikation mit dem Schneckenmotor", insertion_motor_blocked: "Einschubmotor blockiert", discharge_motor_blocked: "Schneckenmotor blockiert" },
@@ -3505,7 +3509,8 @@ const I18N = {
     scanError: "Error al buscar WiFi",
     apBannerTitle: "Modo Punto de Acceso activo",
     apBannerDesc: "Seleccione su red WiFi a continuación para conectar Open Firenet a su router.",
-    hopperLidBannerTitle: "Tapa del deposito de pellets abierta",
+    stoveWarningTitle: "Aviso de la estufa",
+    stoveWarnings: { flue_gas_flap: "Compuerta de humos abierta", not_in_position: "Estufa fuera de posición", flaps_open: "Compuerta antirretorno de llama o compuerta de humos abierta", air_flaps_calibrating: "Calibrando las aletas de aire", low_pressure: "Depresión insuficiente", lid_or_door_open: "Tapa del depósito o puerta abierta", door_open: "Puerta abierta", lid_open: "Tapa del depósito de pellets abierta", room_sensor_lost: "Señal del sensor de ambiente perdida" },
     stoveErrorTitle: "Error de la estufa",
     stoveErrorCode: "Código",
     stoveErrors: { display_communication: "Sin comunicación con la pantalla táctil", overheated: "Estufa sobrecalentada (limitador de seguridad)", not_in_position: "Estufa fuera de posición", flue_fan: "Ventilador de humos defectuoso", low_pressure: "Depresión insuficiente", pressure_sensor: "Sensor de presión defectuoso", air_flaps: "Aletas de aire defectuosas", insertion_motor: "Motor de inserción defectuoso", discharge_motor: "Motor del sinfín defectuoso", flaps: "Fallo de la compuerta antirretorno de llama o de la compuerta de humos", flame_sensor: "Sensor de llama defectuoso", grate: "Parrilla defectuosa", lid_or_door_open: "Tapa del depósito o puerta abierta", door_open: "Puerta abierta", lid_open: "Tapa del depósito de pellets abierta", not_ignited: "No se ha encendido", combustion_sensor: "Sensor de la cámara de combustión defectuoso", room_sensor: "Fallo del sensor de ambiente", no_pellets: "Depósito de pellets vacío", air_flaps_communication: "Sin comunicación con las aletas de aire", insertion_motor_communication: "Sin comunicación con el motor de inserción", discharge_motor_communication: "Sin comunicación con el motor del sinfín", insertion_motor_blocked: "Motor de inserción bloqueado", discharge_motor_blocked: "Motor del sinfín bloqueado" },
@@ -3849,7 +3854,6 @@ function applyLang() {
   if (document.getElementById('btnScan')) setLbl('btnScan', t.btnScan);
   if (document.getElementById('apBannerTitle')) document.getElementById('apBannerTitle').textContent = t.apBannerTitle;
   if (document.getElementById('apBannerDesc')) document.getElementById('apBannerDesc').textContent = t.apBannerDesc;
-  if (document.getElementById('hopperLidBannerTitle')) document.getElementById('hopperLidBannerTitle').textContent = t.hopperLidBannerTitle;
   document.getElementById('newSsid').placeholder = t.ssidPlaceholder;
   document.getElementById('newPass').placeholder = t.passPlaceholder;
   document.getElementById('btnForgetWifi').textContent = t.btnForgetWifi;
@@ -5844,8 +5848,29 @@ async function tick() {
     const ctrl = s.controls || {};
     const rawS = s.raw_sensors || {};
 
-    if (rawS.hopperLidClosed !== undefined) {
-      document.getElementById('hopperLidBanner').style.display = (rawS.hopperLidClosed === 0) ? 'flex' : 'none';
+    // Stove warnings: like the error code, a set of bits named from the highest one down (issue #189; the Home Assistant
+    // integration uses the same tables). Firmware 2.26 and later: the stove's own list, read in the 2.27 code, except
+    // 0x80, which a 2.29 stove sets while its flue gas flap is open (seen on a PARO). Firmware 2.25: its own two bits.
+    const warnBanner = document.getElementById('stoveWarningBanner');
+    if (warnBanner) {
+      const warnCode = stObj.warning_code || 0;
+      const wbits = s.numeric_link
+        ? [[0x2, 'lid_open'], [0x1, 'room_sensor_lost']]
+        : [[0x80, s.version_frame === 'V1' ? 'not_in_position' : 'flue_gas_flap'], [0x40, 'flaps_open'],
+          [0x20, 'air_flaps_calibrating'], [0x10, 'low_pressure'], [0x8, 'lid_or_door_open'], [0x4, 'door_open'],
+          [0x2, 'lid_open'], [0x1, 'room_sensor_lost']];
+      const wkeys = wbits.filter(([b]) => warnCode & b).map(([, k]) => k);
+      // The lid input, for a bridge or a stove that reports it without the warning.
+      if (rawS.hopperLidClosed === 0 && !wkeys.includes('lid_open') && !wkeys.includes('lid_or_door_open')) wkeys.push('lid_open');
+      const wnames = wkeys.map(k => t.stoveWarnings[k]);
+      const wrest = wbits.reduce((r, [b]) => r & ~b, warnCode);
+      if (wrest) wnames.push(t.stoveErrorCode + ' ' + warnCode);
+      if (wnames.length) {
+        document.getElementById('stoveWarningBannerTitle').textContent = t.stoveWarningTitle + ': ' + wnames.join(', ');
+        warnBanner.style.display = 'flex';
+      } else {
+        warnBanner.style.display = 'none';
+      }
     }
 
     // Stove error: the code is a set of bits, one per fault, named from the highest bit down as the stove does (issue

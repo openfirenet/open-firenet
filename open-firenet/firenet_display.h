@@ -15,6 +15,7 @@
 #include <vector>
 #include <initializer_list>
 #include "firenet_display_config.h"
+#include "firenet_stove_faults.h"
 #include "firenet_display_logo.h"
 #include "firenet_display_assets.h"
 #include "firenet_display_text.h"
@@ -37,6 +38,9 @@ struct DisplaySnapshot {
   int  serviceKg = NONE, hours = NONE;
   int  logHours = NONE;           // split log running time of a combined stove, in whole hours; NONE when the stove reports none
   long errCode = 0;
+  long warnCode = 0;
+  bool numericLink = false;       // stove on firmware 2.25 or older: its own error and warning layouts
+  bool v1 = false;                // stove on firmware 2.26 / 2.27
   bool hopperOpen = false;
   char ip[20] = "";
   char host[24] = "open-firenet.local";
@@ -111,7 +115,7 @@ private:
   // Same values as DisplayConfig::Id (the order on the screen comes from the setting, not from here).
   enum Screen { S_STATE, S_ROOM, S_FLAME, S_POWER, S_IP, S_PELLETS, S_HOURS, S_LOG_HOURS, S_WIFI, S_MQTT, S_VERSION, S_LOGO, S_COUNT };
   static_assert((int)S_COUNT == (int)DisplayConfig::COUNT, "screens and their setting must list the same screens");
-  enum Alert { A_NONE, A_ERROR, A_HOPPER, A_SILENT, A_NOWIFI };
+  enum Alert { A_NONE, A_ERROR, A_WARNING, A_SILENT, A_NOWIFI };
 
   struct DisplayPins {
     int sck, mosi, cs, dc, rst, bl, button;
@@ -347,7 +351,7 @@ private:
   bool alertHolds(Alert a, const DisplaySnapshot& s) const {
     switch (a) {
       case A_ERROR:  return s.errCode != 0;
-      case A_HOPPER: return s.hopperOpen;
+      case A_WARNING: return s.warnCode != 0 || s.hopperOpen;
       case A_SILENT: return s.silent;
       case A_NOWIFI: return !s.wifi;
       default: return false;
@@ -450,11 +454,18 @@ private:
     const char* cap = ""; const char* line = ""; const uint8_t* ic = ICON_TRIANGLE_ALERT; Rgb col = C_RED; char v[24];
     switch (a) {
       case A_ERROR:  cap = TXT(screentext::W_STOVE_ERROR); ic = ICON_CIRCLE_ALERT;
-                     // Code 1 is "pellet tank empty"; the other codes are shown as numbers.
-                     if (s.errCode == 1) line = TXT(screentext::W_PELLETS_EMPTY);
-                     else { snprintf(v, sizeof v, "%s %ld", TXT(screentext::W_CODE), s.errCode); line = v; }
+                     // The first error the code holds, by name; a code no table names is shown as a number.
+                     line = screentext::faultName(lg, faults::firstError(s.errCode, s.numericLink));
+                     if (!line) { snprintf(v, sizeof v, "%s %ld", TXT(screentext::W_CODE), s.errCode); line = v; }
                      break;
-      case A_HOPPER: cap = TXT(screentext::W_ALERT); line = TXT(screentext::W_HOPPER_OPEN); ic = ICON_LOCK_OPEN; col = C_AMBER; break;
+      case A_WARNING: {                                     // the stove's warnings: the first one, by name
+                     const char* k = faults::firstWarning(s.warnCode, s.numericLink, s.v1, s.hopperOpen);
+                     cap = TXT(screentext::W_ALERT); col = C_AMBER;
+                     ic = (k && strcmp(k, "lid_open") == 0) ? ICON_LOCK_OPEN : ICON_TRIANGLE_ALERT;
+                     line = screentext::faultName(lg, k);
+                     if (!line) { snprintf(v, sizeof v, "%s %ld", TXT(screentext::W_CODE), s.warnCode); line = v; }
+                     break;
+                   }
       case A_SILENT: cap = TXT(screentext::W_ALERT); line = TXT(screentext::W_NO_STOVE); ic = ICON_UNPLUG; col = C_AMBER; break;
       case A_NOWIFI: cap = TXT(screentext::W_ALERT); line = TXT(screentext::W_NO_WIFI); ic = ICON_WIFI_OFF; col = C_AMBER; break;
       default: break;
@@ -489,7 +500,7 @@ private:
       const bool pressedRaw = pressed;
 
       // Backlight: the set level, lowered after a while without a press or an alert when the owner asked for it.
-      bool alertNow = alertHolds(A_ERROR, s) || alertHolds(A_HOPPER, s) || alertHolds(A_SILENT, s) || alertHolds(A_NOWIFI, s);
+      bool alertNow = alertHolds(A_ERROR, s) || alertHolds(A_WARNING, s) || alertHolds(A_SILENT, s) || alertHolds(A_NOWIFI, s);
       const DisplayConfig& cf = s.config;
       bool wasDimmed = cf.dim && (now - lastActivity) > (uint32_t)cf.dimAfter * 1000UL;
       if (wasDimmed && pressed) pressed = false;               // the press that wakes the screen is only a wake-up, it does not skip a screen
@@ -509,7 +520,7 @@ private:
       } else {
         // Alerts first: the ones that hold take the screen in turn; a press on BOOT moves to the next.
         Alert hold[4]; int n = 0;
-        for (Alert a : {A_ERROR, A_HOPPER, A_SILENT, A_NOWIFI}) if (alertHolds(a, s)) hold[n++] = a;
+        for (Alert a : {A_ERROR, A_WARNING, A_SILENT, A_NOWIFI}) if (alertHolds(a, s)) hold[n++] = a;
         if (n) {
           if (pressed || now - alertShown >= screenMs) { alertIdx++; alertShown = now; }
           drawAlert(hold[alertIdx % n], s, t);
