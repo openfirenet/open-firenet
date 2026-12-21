@@ -235,6 +235,16 @@ failed readings in a row the sensor is shown as faulty and the bridge tries agai
 
 ---
 
+## Pellet level sensor (HC-SR04)
+
+The sensor is off by default. In **Bridge → Extensions**, configure **HC-SR04 Hopper Level** and enable it. Connect TRIG and ECHO to two distinct free GPIOs, with a common ground. Use a level shifter or voltage divider between a 5 V ECHO output and the ESP32-S3. The extension reserves its pins through the same registry as the display, Ethernet and I2C bus.
+
+Set **Distance when empty** to the sensor-to-bottom distance and **Distance when full** to the sensor-to-pellets distance at full capacity. The full distance must be at least 2 cm and less than the empty distance, which can be up to 400 cm. The fill reading ranges from 0% at the empty distance to 100% at the full distance. The low-level alert is active when the displayed fill is at or below **Low level threshold**, which defaults to 10%.
+
+The bridge samples once a second and uses the median of the last seven echoes for distance, fill and the alert. Once the filter is full, a sustained change takes about four seconds to appear. A missing or out-of-range echo clears the filter immediately. The next valid echo starts a new series.
+
+Configure the extension through `/api/extensions` using ID `hcsr04` and settings `trigger_pin`, `echo_pin`, `empty_dist_cm`, `full_dist_cm` and `alert_percent`. Its `distance_cm`, `fill_percent` and `low_level` values appear under `extensions.hcsr04.values` in `/api/state` and on MQTT under `<base>/ext/hcsr04/`, with Home Assistant discovery. Without a valid echo the values are `null` in the API.
+
 ## Wired Ethernet (Waveshare ESP32-S3-ETH)
 
 The onboard W5500 is supported through the ESP32 core's Ethernet/lwIP driver. Enable it explicitly;
@@ -416,6 +426,7 @@ Open Firenet V2 provides a clean, unified REST JSON API with natural units (temp
 | `/api/scan` | GET | Wi-Fi networks seen by the bridge (the first call starts a scan and answers `202`) |
 | `/api/wifi` | POST | Set the Wi-Fi network (`ssid`, `pass`, form fields), then restart; also selects Wi-Fi instead of Ethernet |
 | `/api/ethernet` | GET / POST | Ethernet board (`none` or `waveshare_s3_eth`), applied after a restart |
+| `/api/extensions` | GET / POST / PUT | Extension settings, values, and shared I2C pins |
 | `/api/access` | GET / POST | Extra names under which the bridge accepts to answer |
 | `/api/wifi_power_saving` | GET / POST | Wi-Fi power saving, on or off |
 | `/api/mqtt` | GET / POST | MQTT settings and connection status |
