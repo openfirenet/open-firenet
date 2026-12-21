@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v6.0.0 (2026-12-21)
 
 ### New
 - Password for the page and the API (optional, off by default): set it in the Bridge tab, section "Access to the page", or with the installer over USB; the page, the API and wireless updates then ask for it. It never crosses the network (HTTP Digest). A forgotten password is replaced with the installer. (#183)
