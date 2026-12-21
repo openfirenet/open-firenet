@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### New
+- Password for the page and the API (optional, off by default): set it in the Bridge tab, section "Access to the page", or with the installer over USB; the page, the API and wireless updates then ask for it. It never crosses the network (HTTP Digest). A forgotten password is replaced with the installer. (#183)
 - Extensions: the firmware can now hold optional modules for sensors added to the bridge, such as the pellet level sensors below. Each one is set up in a new "Extensions" tab of the bridge settings, with shared bus pins for I2C modules, publishes its values in `/api/state` (`extensions`) and over MQTT with Home Assistant discovery, and is described at `/api/extensions`. A module that keeps failing is stopped and started again later. Contributed by @eisi484. (#156)
 - Pellet level sensor: a VL53L0X distance sensor wired to the bridge and mounted above the pellets gives the level of the hopper (%), the pellets left (kg) and a low level alert. It is in the release firmware, off until it is enabled in Bridge > Extensions; the README tells how to wire it. Its settings and messages are shown in the language of the page. Contributed by @eisi484. (#185)
 - Optional HC-SR04 hopper sensor with a seven-sample median filter. Configure the empty and full distances and low-level threshold in Bridge > Extensions. The dashboard, API, MQTT and Home Assistant report the fill level and alert. Contributed by @Nounours-82. (#186)
@@ -12,6 +13,9 @@
 - The amber banner of the web page shows every warning the stove reports, by name: door open, flue gas flap open, pellet lid open, not enough low pressure and the others, instead of only the pellet lid. (#189)
 - The bridge's screen names the stove's error and warning in its alert (for example "Not ignited", "Door open", "Flue gas flap open") instead of a code or only the pellet lid. (#189)
 - The stove error banner of the web page names every error the stove reports, also on firmware 2.26 to 2.29 (where it named only "pellet tank empty" and showed the others as a number), with the same words as the Home Assistant integration. (openfirenet/open-firenet-ha#88)
+
+### Fixes
+- The exchange log (`/log`) and the diagnostic file no longer hold the Wi-Fi network and password, or the update password, sent over USB by the installer.
 
 ## v5.4.0 (2026-12-10)
 

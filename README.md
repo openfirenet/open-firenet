@@ -80,7 +80,7 @@ The Linux builds need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Linux Mint 2
 - 🧠 **PSRAM detection**: reads the board's PSRAM and installs the PSRAM version of the firmware on boards with 8 or 16 MB of octal PSRAM (see [PSRAM version](#psram-version)).
 - 📶 **USB Wi-Fi Configuration**: Easily set your home Wi-Fi SSID and password over serial.
 - 📡 **Wireless OTA Updates**: Update the bridge remotely over Wi-Fi when already installed on your stove.
-- 🔑 **Update password** (optional, firmware 4.0): set over USB, then asked for at each wireless update.
+- 🔑 **Update password** (optional, firmware 4.0): set over USB, then asked for at each wireless update. Since firmware 6.0 the same password can also protect the page and the API (see [Password](#password)).
 
 👉 Full documentation and source code: [**openfirenet/open-firenet-installer**](https://github.com/openfirenet/open-firenet-installer)
 
@@ -427,13 +427,13 @@ Open Firenet V2 provides a clean, unified REST JSON API with natural units (temp
 | `/api/wifi` | POST | Set the Wi-Fi network (`ssid`, `pass`, form fields), then restart; also selects Wi-Fi instead of Ethernet |
 | `/api/ethernet` | GET / POST | Ethernet board (`none` or `waveshare_s3_eth`), applied after a restart |
 | `/api/extensions` | GET / POST / PUT | Extension settings, values, and shared I2C pins |
-| `/api/access` | GET / POST | Extra names under which the bridge accepts to answer |
+| `/api/access` | GET / POST | Extra names under which the bridge accepts to answer; set, change or remove the password |
 | `/api/wifi_power_saving` | GET / POST | Wi-Fi power saving, on or off |
 | `/api/mqtt` | GET / POST | MQTT settings and connection status |
 | `/api/txgap` | GET / POST | Delay between frames sent to the stove, in ms (50–600, default 150) |
 | `/api/log_size` | GET / POST | Size of the history of the exchanges with the stove, in kB (16 or 32; 256 on the PSRAM version), applied at the next restart |
 | `/api/display` | GET / POST | Small screen of the bridge (boards that have one): the board, which screens, in which order, seconds per screen |
-| `/api/forget` | POST | Erase the saved settings (Wi-Fi network, MQTT, frame delay, Ethernet board...; the update password stays) and restart into the `Open-Firenet-Setup` network |
+| `/api/forget` | POST | Erase the saved settings (Wi-Fi network, MQTT, frame delay, Ethernet board...; the password stays) and restart into the `Open-Firenet-Setup` network |
 | `/log` | GET | Plain-text log of the exchanges with the stove |
 
 ### Who can call the API
@@ -442,8 +442,19 @@ Since firmware 4.0 the bridge answers its own page and programs on your network 
 
 - It answers at its **IP address**, at `open-firenet.local`, and at a name without a dot. Under any other name, for example the one your router gives it, it answers `403` with a JSON that says so (`refused`, `host`, `ip`), until you add that name in the Bridge tab, section "Access to the page".
 - Commands are only accepted on `POST` and `PUT`.
+- **Password** (optional, off by default, firmware 6.0): once you set one, the page and the API ask for it, user name `admin`. See [Password](#password).
 - Until the stove has sent its settings, a few seconds after the bridge starts, a command is refused with `503` (`stove_not_ready`, with a `Retry-After` header): send it again.
 - On a stove with firmware 2.25, a command with nothing the bridge can send to such a stove is refused with `422` (`not_accepted`).
+
+### Password
+
+The page and the API can ask for a password, so that other devices on your network cannot read the stove or change its settings. It is off by default.
+
+- **Setting it**: in the Bridge tab, section "Access to the page" (or with `POST /api/access`, field `password`; an empty one removes it). Once a password is set, changing or removing it asks for the current one. On a bridge that has an update password (set with the installer) and no page password yet, the page asks for the update password first. Over USB, the installer or the serial command `SETWEBPASS:<password>` sets one too. Removing the password from the page restarts the bridge, so that wireless updates stop asking for it; removed over USB, they ask for it until the bridge is unplugged and plugged in again.
+- **One password**: it is also the password of wireless updates.
+- **Clients**: browsers ask for it once and remember it. Home Assistant asks for it when you add the bridge, and again if it changes. For scripts: `curl --digest -u admin:PASSWORD http://open-firenet.local/api/state`, or `HTTPDigestAuth("admin", password)` with Python `requests`.
+- **How**: HTTP Digest authentication, so the password itself never crosses the network. The bridge speaks plain HTTP: the data you read and the commands you send still travel in clear on your network, but a captured request cannot be sent again. `/api/version` stays open (it tells whether a password is asked, `auth`). After 5 wrong passwords from one address, that address waits 30 seconds, then longer.
+- **Forgotten password**, or one set by someone else on your network: plug the bridge into a computer by USB and set a new one with the installer, or send `SETWEBPASS:` (empty) to remove it. "Forget WiFi" in the Bridge tab keeps it.
 
 ### `GET /api/state` example
 

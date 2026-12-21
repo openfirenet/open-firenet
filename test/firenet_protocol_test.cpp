@@ -80,6 +80,11 @@ int main(){
   CHECK("5.4","non-status frame untouched", sanitizeForLog(noStatus) == noStatus);
   std::string emptyPass = "GET_CDCDEVICE_STATUS=0;\n2\n1\n0\n0\n1\n0\n0\n101\n112\n360\n0\n-52\n17800020\nfHTeLam2\n0\nMonSSID\n\n192.168.1.42\nAA:BB:CC:DD:EE:FF\n";
   CHECK("5.4","empty password stays empty", sanitizeForLog(emptyPass) == emptyPass);
+  CHECK("5.4","SETWEBPASS hidden", sanitizeForLog("\nSETWEBPASS:Fen\xC3\xAAtre-42\n") == "\nSETWEBPASS:********\n");
+  CHECK("5.4","SETOTAPASS hidden", sanitizeForLog("SETOTAPASS:secret\r\nGETINFO\n") == "SETOTAPASS:********\r\nGETINFO\n");
+  CHECK("5.4","SETWIFI network and password hidden", sanitizeForLog("SETWIFI:MonSSID:MonMotDePasse") == "SETWIFI:********");
+  CHECK("5.4","removal (empty) left as is", sanitizeForLog("SETWEBPASS:\n") == "SETWEBPASS:\n");
+  CHECK("5.4","two commands in one frame", sanitizeForLog("SETOTAPASS:a\nSETWEBPASS:b\n") == "SETOTAPASS:********\nSETWEBPASS:********\n");
 
   std::cout << ok << " checks passed, " << ko << " failures\n";
   return ko?1:0;
