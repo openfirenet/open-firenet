@@ -232,7 +232,8 @@ main:has(#page-stove.active) { max-width: var(--stove-max, 960px); }
 #page-stove.active { gap: 16px; }
 #cardsLines { display: flex; flex-direction: column; gap: 16px; }
 .cards-line { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); grid-auto-rows: 2px; grid-auto-flow: row dense; column-gap: 16px; row-gap: 0; align-items: start; margin-bottom: -16px; }
-.cards-line.line-empty { display: none; }
+#extDashboardCards { display: contents; }
+.cards-line.line-empty:not(:has([data-ext])) { display: none; }
 .cards-newline { display: none; }
 .cards-editing .cards-newline { display: flex; align-items: center; justify-content: center; height: 28px; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-muted); font-size: 0.75rem; }
 .cards-editing .cards-line { outline: 1px dashed var(--border); outline-offset: 6px; border-radius: 12px; min-height: 40px; }
@@ -888,7 +889,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
       </div>
     </div>
 
-    <div id="extDashboardCards" style="display:contents"></div>
+    <div id="extDashboardCards"></div>
 
     <div class="card" data-card="runtime">
       <div class="card-tools"></div>
@@ -1324,6 +1325,21 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
         <textarea class="input-text" id="accessHosts" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" style="font-family:monospace;font-size:0.85rem;resize:vertical" placeholder="open-firenet.lan"></textarea></label>
       <div style="display:flex;justify-content:flex-end">
         <button type="button" class="power-btn" id="btnSaveAccess" style="padding:8px 16px;font-size:0.9rem" onclick="saveAccess()"></button>
+      </div>
+      <h4 id="lblPwTitle" style="margin:8px 0 0"></h4>
+      <p id="lblPwState" style="font-size:0.85rem;color:var(--text-dim);margin:0"></p>
+      <div id="pwForm" style="display:flex;flex-direction:column;gap:8px">
+        <label id="pwCurrentRow" style="display:none;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwCurrent"></span>
+          <input class="input-text" type="password" id="pwCurrent" maxlength="64" autocomplete="current-password"></label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwNew"></span>
+          <input class="input-text" type="password" id="pwNew" maxlength="64" autocomplete="new-password"></label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)"><span id="lblPwConfirm"></span>
+          <input class="input-text" type="password" id="pwConfirm" maxlength="64" autocomplete="new-password"></label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="power-btn" id="btnPwRemove" style="padding:8px 16px;font-size:0.9rem;background:var(--surface-2,transparent)" onclick="savePassword(true)"></button>
+          <span id="pwNote" style="font-size:0.8rem;color:var(--text-dim)"></span>
+          <button type="button" class="power-btn" id="btnPwChange" style="padding:8px 16px;font-size:0.9rem" onclick="savePassword(false)"></button>
+        </div>
       </div>
     </div>
     </div>
@@ -1868,8 +1884,11 @@ const I18N = {
     extStopped: "Arrêtée",
     extNotStarted: "Non démarrée",
     extFault: "En panne, nouvel essai automatique",
-    extTexts: { pellet_level: { name: "Capteur de niveau de pellets (VL53L0X)", tank_height_cm: "Hauteur du réservoir", min_distance_cm: "Distance réservoir plein", capacity_kg: "Capacité du réservoir", low_threshold_percent: "Alerte niveau bas sous", distance_cm: "Distance", level_percent: "Niveau", remaining_kg: "Restant", low: "Niveau de pellets bas" } },
-    extMsg: { busy: "Désactivez les extensions I2C avant de changer les broches I2C", badPins: "SDA et SCL doivent être deux numéros de GPIO différents", busInitFailed: "Le bus I2C n'a pas pu démarrer", noPins: "Indiquez d'abord les broches I2C", initFailed: "Le capteur n'a pas pu démarrer", invalidValue: "Valeur invalide", i2cNotReady: "Bus I2C pas prêt", notFound: "Capteur introuvable à l'adresse I2C 0x29", taskStuck: "La mesure précédente ne s'est pas arrêtée : redémarrez la clé", minDistance: "La distance réservoir plein doit être plus petite que la hauteur du réservoir", invalidConfig: "Réglages invalides", taskStart: "La mesure n'a pas pu démarrer", readFailed: "Lecture échouée ou hors plage" },
+    extTexts: {
+      pellet_level: { name: "Capteur de niveau de pellets (VL53L0X)", tank_height_cm: "Hauteur du réservoir", min_distance_cm: "Distance réservoir plein", capacity_kg: "Capacité du réservoir", low_threshold_percent: "Alerte niveau bas sous", distance_cm: "Distance", level_percent: "Niveau", remaining_kg: "Restant", low: "Niveau de pellets bas" },
+      hcsr04: { name: "Niveau de la trémie (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distance à vide", full_dist_cm: "Distance à plein", alert_percent: "Seuil de niveau bas", distance_cm: "Distance", fill_percent: "Niveau", low_level: "Niveau de pellets bas" }
+    },
+    extMsg: { busy: "Désactivez les extensions I2C avant de changer les broches I2C", badPins: "SDA et SCL doivent être deux numéros de GPIO différents", busInitFailed: "Le bus I2C n'a pas pu démarrer", noPins: "Indiquez d'abord les broches I2C", initFailed: "Le capteur n'a pas pu démarrer", invalidValue: "Valeur invalide", i2cNotReady: "Bus I2C pas prêt", notFound: "Capteur introuvable à l'adresse I2C 0x29", taskStuck: "La mesure précédente ne s'est pas arrêtée : redémarrez la clé", minDistance: "La distance réservoir plein doit être plus petite que la hauteur du réservoir", invalidConfig: "Réglages invalides", taskStart: "La mesure n'a pas pu démarrer", readFailed: "Lecture échouée ou hors plage", waitingMeasurement: "En attente de mesure", noEcho: "Aucun écho valide" },
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
     logAuto: "Auto",
     logDownload: "Télécharger",
@@ -1918,6 +1937,24 @@ const I18N = {
     accessSave: "Enregistrer",
     accessSaved: "Enregistré ✓",
     accessError: "Échec de l'enregistrement",
+    pwTitle: "Mot de passe",
+    pwOff: "Pas de mot de passe : tout appareil de votre réseau peut ouvrir cette page et utiliser l'API. Vous pouvez en définir un ci-dessous. En cas d'oubli, l'installateur le remplace, la clé branchée en USB sur votre ordinateur.",
+    pwOn: "La page, l'API et les mises à jour sans fil demandent un mot de passe (nom d'utilisateur : admin). Sans HTTPS, les données circulent toujours en clair sur votre réseau ; le mot de passe, lui, n'y passe pas.",
+    pwNew: "Nouveau mot de passe",
+    pwConfirm: "Confirmer",
+    pwChange: "Changer le mot de passe",
+    pwRemove: "Supprimer le mot de passe",
+    pwRemoveConfirm: "Supprimer le mot de passe ? La page et l'API seront ouvertes à tout appareil de votre réseau.",
+    pwMismatch: "Les deux mots de passe diffèrent",
+    pwEmpty: "Saisissez un mot de passe",
+    pwChanged: "Mot de passe changé ✓",
+    pwCurrent: "Mot de passe de mise à jour actuel (défini avec l'installateur)",
+    pwCurrentWrong: "Mot de passe de mise à jour incorrect",
+    pwTooMany: "Trop d'essais : réessayez dans quelques minutes",
+    pwRemovedRestart: "Mot de passe supprimé ✓ La clé redémarre…",
+    pwSet: "Définir le mot de passe",
+    pwSetDone: "Mot de passe défini ✓",
+    pwRemoved: "Mot de passe supprimé ✓",
     mqttSaveFailed: "Non enregistré",
     mqttStatus: { "disabled": "Désactivé", "connected": "Connecté", "connecting": "Connexion…", "waiting for network": "En attente du réseau", "broker unreachable": "Broker injoignable", "refused: wrong user or password": "Refusé : utilisateur ou mot de passe incorrect", "refused by the broker": "Refusé par le broker", "no answer from the broker": "Le broker ne répond pas", "connection lost": "Connexion perdue", "certificate not trusted": "Certificat non reconnu", "secure connection failed": "Échec de la connexion chiffrée" },
     netModePrefix: "Mode : ",
@@ -2248,8 +2285,11 @@ const I18N = {
     extStopped: "Stopped",
     extNotStarted: "Not started",
     extFault: "Fault, retrying automatically",
-    extTexts: { pellet_level: { name: "Pellet level sensor (VL53L0X)", tank_height_cm: "Tank height", min_distance_cm: "Distance when full", capacity_kg: "Tank capacity", low_threshold_percent: "Low level alert below", distance_cm: "Distance", level_percent: "Level", remaining_kg: "Remaining", low: "Pellet level low" } },
-    extMsg: { busy: "Disable the I2C extensions before changing the I2C pins", badPins: "SDA and SCL must be two different GPIO numbers", busInitFailed: "The I2C bus could not be started", noPins: "Set the I2C pins first", initFailed: "The sensor could not be started", invalidValue: "Invalid value", i2cNotReady: "I2C bus not ready", notFound: "Sensor not found at I2C address 0x29", taskStuck: "The previous measurement did not stop: restart the bridge", minDistance: "The distance when full must be smaller than the tank height", invalidConfig: "Invalid settings", taskStart: "The measurement could not be started", readFailed: "Reading failed or out of range" },
+    extTexts: {
+      pellet_level: { name: "Pellet level sensor (VL53L0X)", tank_height_cm: "Tank height", min_distance_cm: "Distance when full", capacity_kg: "Tank capacity", low_threshold_percent: "Low level alert below", distance_cm: "Distance", level_percent: "Level", remaining_kg: "Remaining", low: "Pellet level low" },
+      hcsr04: { name: "HC-SR04 Hopper Level", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distance when empty", full_dist_cm: "Distance when full", alert_percent: "Low level threshold", distance_cm: "Distance", fill_percent: "Level", low_level: "Pellet level low" }
+    },
+    extMsg: { busy: "Disable the I2C extensions before changing the I2C pins", badPins: "SDA and SCL must be two different GPIO numbers", busInitFailed: "The I2C bus could not be started", noPins: "Set the I2C pins first", initFailed: "The sensor could not be started", invalidValue: "Invalid value", i2cNotReady: "I2C bus not ready", notFound: "Sensor not found at I2C address 0x29", taskStuck: "The previous measurement did not stop: restart the bridge", minDistance: "The distance when full must be smaller than the tank height", invalidConfig: "Invalid settings", taskStart: "The measurement could not be started", readFailed: "Reading failed or out of range", waitingMeasurement: "Waiting for a measurement", noEcho: "No valid echo" },
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
     logAuto: "Auto",
     logDownload: "Download",
@@ -2298,6 +2338,24 @@ const I18N = {
     accessSave: "Save",
     accessSaved: "Saved ✓",
     accessError: "Could not save",
+    pwTitle: "Password",
+    pwOff: "No password: every device on your network can open this page and use the API. You can set one below. If you forget it, the installer replaces it, with the bridge plugged into your computer by USB.",
+    pwOn: "The page, the API and wireless updates ask for a password (user name: admin). Without HTTPS, the data still travels in clear on your network; the password itself does not.",
+    pwNew: "New password",
+    pwConfirm: "Confirm",
+    pwChange: "Change password",
+    pwRemove: "Remove password",
+    pwRemoveConfirm: "Remove the password? The page and the API will be open to every device on your network.",
+    pwMismatch: "The two passwords differ",
+    pwEmpty: "Enter a password",
+    pwChanged: "Password changed ✓",
+    pwCurrent: "Current update password (set with the installer)",
+    pwCurrentWrong: "Wrong update password",
+    pwTooMany: "Too many attempts: try again in a few minutes",
+    pwRemovedRestart: "Password removed ✓ The bridge restarts…",
+    pwSet: "Set password",
+    pwSetDone: "Password set ✓",
+    pwRemoved: "Password removed ✓",
     mqttSaveFailed: "Not saved",
     mqttStatus: { "disabled": "Disabled", "connected": "Connected", "connecting": "Connecting…", "waiting for network": "Waiting for network", "broker unreachable": "Broker unreachable", "refused: wrong user or password": "Refused: wrong user or password", "refused by the broker": "Refused by the broker", "no answer from the broker": "No answer from the broker", "connection lost": "Connection lost", "certificate not trusted": "Certificate not trusted", "secure connection failed": "Secure connection failed" },
     netModePrefix: "Mode: ",
@@ -2636,8 +2694,11 @@ const I18N = {
     "extStopped": "Fermata",
     "extNotStarted": "Non avviata",
     "extFault": "Guasto, nuovo tentativo automatico",
-    "extTexts": { "pellet_level": { "name": "Sensore di livello pellet (VL53L0X)", "tank_height_cm": "Altezza del serbatoio", "min_distance_cm": "Distanza a serbatoio pieno", "capacity_kg": "Capacità del serbatoio", "low_threshold_percent": "Avviso livello basso sotto", "distance_cm": "Distanza", "level_percent": "Livello", "remaining_kg": "Rimanente", "low": "Livello pellet basso" } },
-    "extMsg": { "busy": "Disattiva le estensioni I2C prima di cambiare i pin I2C", "badPins": "SDA e SCL devono essere due numeri GPIO diversi", "busInitFailed": "Impossibile avviare il bus I2C", "noPins": "Imposta prima i pin I2C", "initFailed": "Impossibile avviare il sensore", "invalidValue": "Valore non valido", "i2cNotReady": "Bus I2C non pronto", "notFound": "Sensore non trovato all'indirizzo I2C 0x29", "taskStuck": "La misura precedente non si è fermata: riavvia il dongle", "minDistance": "La distanza a serbatoio pieno deve essere minore dell'altezza del serbatoio", "invalidConfig": "Impostazioni non valide", "taskStart": "Impossibile avviare la misura", "readFailed": "Lettura non riuscita o fuori portata" },
+    "extTexts": {
+      "pellet_level": { "name": "Sensore di livello pellet (VL53L0X)", "tank_height_cm": "Altezza del serbatoio", "min_distance_cm": "Distanza a serbatoio pieno", "capacity_kg": "Capacità del serbatoio", "low_threshold_percent": "Avviso livello basso sotto", "distance_cm": "Distanza", "level_percent": "Livello", "remaining_kg": "Rimanente", "low": "Livello pellet basso" },
+      hcsr04: { name: "Livello del serbatoio (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distanza a serbatoio vuoto", full_dist_cm: "Distanza a serbatoio pieno", alert_percent: "Soglia di livello basso", distance_cm: "Distanza", fill_percent: "Livello", low_level: "Livello pellet basso" }
+    },
+    "extMsg": { "busy": "Disattiva le estensioni I2C prima di cambiare i pin I2C", "badPins": "SDA e SCL devono essere due numeri GPIO diversi", "busInitFailed": "Impossibile avviare il bus I2C", "noPins": "Imposta prima i pin I2C", "initFailed": "Impossibile avviare il sensore", "invalidValue": "Valore non valido", "i2cNotReady": "Bus I2C non pronto", "notFound": "Sensore non trovato all'indirizzo I2C 0x29", "taskStuck": "La misura precedente non si è fermata: riavvia il dongle", "minDistance": "La distanza a serbatoio pieno deve essere minore dell'altezza del serbatoio", "invalidConfig": "Impostazioni non valide", "taskStart": "Impossibile avviare la misura", "readFailed": "Lettura non riuscita o fuori portata", waitingMeasurement: "In attesa di una misura", noEcho: "Nessun eco valido" },
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
     "logAuto": "Auto",
     "logDownload": "Scarica",
@@ -2686,6 +2747,24 @@ const I18N = {
     "accessSave": "Salva",
     "accessSaved": "Salvato ✓",
     "accessError": "Salvataggio non riuscito",
+    "pwTitle": "Password",
+    "pwOff": "Nessuna password: ogni dispositivo della rete può aprire questa pagina e usare l'API. Puoi impostarne una qui sotto. Se la dimentichi, l'installer la sostituisce, con il bridge collegato al computer via USB.",
+    "pwOn": "La pagina, l'API e gli aggiornamenti senza fili chiedono una password (nome utente: admin). Senza HTTPS i dati viaggiano comunque in chiaro sulla rete; la password invece no.",
+    "pwNew": "Nuova password",
+    "pwConfirm": "Conferma",
+    "pwChange": "Cambia password",
+    "pwRemove": "Rimuovi password",
+    "pwRemoveConfirm": "Rimuovere la password? La pagina e l'API saranno aperte a ogni dispositivo della rete.",
+    "pwMismatch": "Le due password sono diverse",
+    "pwEmpty": "Inserisci una password",
+    "pwChanged": "Password cambiata ✓",
+    "pwCurrent": "Password di aggiornamento attuale (impostata con l'installer)",
+    "pwCurrentWrong": "Password di aggiornamento errata",
+    "pwTooMany": "Troppi tentativi: riprova tra qualche minuto",
+    "pwRemovedRestart": "Password rimossa ✓ Il bridge si riavvia…",
+    "pwSet": "Imposta password",
+    "pwSetDone": "Password impostata ✓",
+    "pwRemoved": "Password rimossa ✓",
     "mqttSaveFailed": "Non salvato",
     "mqttStatus": {
       "disabled": "Disabilitato",
@@ -3068,8 +3147,11 @@ const I18N = {
     extStopped: "Gestoppt",
     extNotStarted: "Nicht gestartet",
     extFault: "Störung, automatischer neuer Versuch",
-    extTexts: { pellet_level: { name: "Pellet-Füllstandssensor (VL53L0X)", tank_height_cm: "Behälterhöhe", min_distance_cm: "Abstand bei vollem Behälter", capacity_kg: "Behälterkapazität", low_threshold_percent: "Warnung bei Füllstand unter", distance_cm: "Abstand", level_percent: "Füllstand", remaining_kg: "Restmenge", low: "Pelletfüllstand niedrig" } },
-    extMsg: { busy: "Deaktivieren Sie die I2C-Erweiterungen, bevor Sie die I2C-Pins ändern", badPins: "SDA und SCL müssen zwei verschiedene GPIO-Nummern sein", busInitFailed: "Der I2C-Bus konnte nicht gestartet werden", noPins: "Zuerst die I2C-Pins einstellen", initFailed: "Der Sensor konnte nicht gestartet werden", invalidValue: "Ungültiger Wert", i2cNotReady: "I2C-Bus nicht bereit", notFound: "Sensor an I2C-Adresse 0x29 nicht gefunden", taskStuck: "Die vorherige Messung wurde nicht beendet: Dongle neu starten", minDistance: "Der Abstand bei vollem Behälter muss kleiner als die Behälterhöhe sein", invalidConfig: "Ungültige Einstellungen", taskStart: "Die Messung konnte nicht gestartet werden", readFailed: "Messung fehlgeschlagen oder außerhalb des Bereichs" },
+    extTexts: {
+      pellet_level: { name: "Pellet-Füllstandssensor (VL53L0X)", tank_height_cm: "Behälterhöhe", min_distance_cm: "Abstand bei vollem Behälter", capacity_kg: "Behälterkapazität", low_threshold_percent: "Warnung bei Füllstand unter", distance_cm: "Abstand", level_percent: "Füllstand", remaining_kg: "Restmenge", low: "Pelletfüllstand niedrig" },
+      hcsr04: { name: "Füllstand des Pelletbehälters (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Abstand bei leerem Behälter", full_dist_cm: "Abstand bei vollem Behälter", alert_percent: "Warnschwelle für niedrigen Füllstand", distance_cm: "Abstand", fill_percent: "Füllstand", low_level: "Pelletfüllstand niedrig" }
+    },
+    extMsg: { busy: "Deaktivieren Sie die I2C-Erweiterungen, bevor Sie die I2C-Pins ändern", badPins: "SDA und SCL müssen zwei verschiedene GPIO-Nummern sein", busInitFailed: "Der I2C-Bus konnte nicht gestartet werden", noPins: "Zuerst die I2C-Pins einstellen", initFailed: "Der Sensor konnte nicht gestartet werden", invalidValue: "Ungültiger Wert", i2cNotReady: "I2C-Bus nicht bereit", notFound: "Sensor an I2C-Adresse 0x29 nicht gefunden", taskStuck: "Die vorherige Messung wurde nicht beendet: Dongle neu starten", minDistance: "Der Abstand bei vollem Behälter muss kleiner als die Behälterhöhe sein", invalidConfig: "Ungültige Einstellungen", taskStart: "Die Messung konnte nicht gestartet werden", readFailed: "Messung fehlgeschlagen oder außerhalb des Bereichs", waitingMeasurement: "Warte auf Messung", noEcho: "Kein gültiges Echo" },
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
     logAuto: "Auto",
     logDownload: "Herunterladen",
@@ -3118,6 +3200,24 @@ const I18N = {
     accessSave: "Speichern",
     accessSaved: "Gespeichert ✓",
     accessError: "Speichern fehlgeschlagen",
+    pwTitle: "Passwort",
+    pwOff: "Kein Passwort: Jedes Gerät in Ihrem Netzwerk kann diese Seite öffnen und die API nutzen. Sie können unten eines festlegen. Wenn Sie es vergessen, ersetzt es der Installer, mit dem Stick per USB am Computer.",
+    pwOn: "Die Seite, die API und kabellose Updates verlangen ein Passwort (Benutzername: admin). Ohne HTTPS gehen die Daten weiterhin unverschlüsselt durch Ihr Netzwerk; das Passwort selbst nicht.",
+    pwNew: "Neues Passwort",
+    pwConfirm: "Bestätigen",
+    pwChange: "Passwort ändern",
+    pwRemove: "Passwort entfernen",
+    pwRemoveConfirm: "Passwort entfernen? Die Seite und die API sind dann für jedes Gerät in Ihrem Netzwerk offen.",
+    pwMismatch: "Die beiden Passwörter sind verschieden",
+    pwEmpty: "Passwort eingeben",
+    pwChanged: "Passwort geändert ✓",
+    pwCurrent: "Aktuelles Update-Passwort (mit dem Installer festgelegt)",
+    pwCurrentWrong: "Falsches Update-Passwort",
+    pwTooMany: "Zu viele Versuche: in einigen Minuten erneut versuchen",
+    pwRemovedRestart: "Passwort entfernt ✓ Der Stick startet neu…",
+    pwSet: "Passwort festlegen",
+    pwSetDone: "Passwort festgelegt ✓",
+    pwRemoved: "Passwort entfernt ✓",
     mqttSaveFailed: "Nicht gespeichert",
     mqttStatus: { "disabled": "Deaktiviert", "connected": "Verbunden", "connecting": "Verbinde…", "waiting for network": "Warte auf Netzwerk", "broker unreachable": "Broker nicht erreichbar", "refused: wrong user or password": "Abgelehnt: Benutzer oder Passwort falsch", "refused by the broker": "Vom Broker abgelehnt", "no answer from the broker": "Keine Antwort vom Broker", "connection lost": "Verbindung verloren", "certificate not trusted": "Zertifikat nicht vertrauenswürdig", "secure connection failed": "Verschlüsselte Verbindung fehlgeschlagen" },
     netModePrefix: "Modus: ",
@@ -3448,8 +3548,11 @@ const I18N = {
     extStopped: "Detenida",
     extNotStarted: "No iniciada",
     extFault: "Avería, nuevo intento automático",
-    extTexts: { pellet_level: { name: "Sensor de nivel de pellets (VL53L0X)", tank_height_cm: "Altura del depósito", min_distance_cm: "Distancia con depósito lleno", capacity_kg: "Capacidad del depósito", low_threshold_percent: "Aviso de nivel bajo por debajo de", distance_cm: "Distancia", level_percent: "Nivel", remaining_kg: "Restante", low: "Nivel de pellets bajo" } },
-    extMsg: { busy: "Desactive las extensiones I2C antes de cambiar los pines I2C", badPins: "SDA y SCL deben ser dos números de GPIO distintos", busInitFailed: "No se pudo iniciar el bus I2C", noPins: "Configure primero los pines I2C", initFailed: "No se pudo iniciar el sensor", invalidValue: "Valor no válido", i2cNotReady: "Bus I2C no preparado", notFound: "Sensor no encontrado en la dirección I2C 0x29", taskStuck: "La medición anterior no se detuvo: reinicie el pincho", minDistance: "La distancia con depósito lleno debe ser menor que la altura del depósito", invalidConfig: "Ajustes no válidos", taskStart: "No se pudo iniciar la medición", readFailed: "Lectura fallida o fuera de rango" },
+    extTexts: {
+      pellet_level: { name: "Sensor de nivel de pellets (VL53L0X)", tank_height_cm: "Altura del depósito", min_distance_cm: "Distancia con depósito lleno", capacity_kg: "Capacidad del depósito", low_threshold_percent: "Aviso de nivel bajo por debajo de", distance_cm: "Distancia", level_percent: "Nivel", remaining_kg: "Restante", low: "Nivel de pellets bajo" },
+      hcsr04: { name: "Nivel del depósito (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distancia con depósito vacío", full_dist_cm: "Distancia con depósito lleno", alert_percent: "Umbral de nivel bajo", distance_cm: "Distancia", fill_percent: "Nivel", low_level: "Nivel de pellets bajo" }
+    },
+    extMsg: { busy: "Desactive las extensiones I2C antes de cambiar los pines I2C", badPins: "SDA y SCL deben ser dos números de GPIO distintos", busInitFailed: "No se pudo iniciar el bus I2C", noPins: "Configure primero los pines I2C", initFailed: "No se pudo iniciar el sensor", invalidValue: "Valor no válido", i2cNotReady: "Bus I2C no preparado", notFound: "Sensor no encontrado en la dirección I2C 0x29", taskStuck: "La medición anterior no se detuvo: reinicie el pincho", minDistance: "La distancia con depósito lleno debe ser menor que la altura del depósito", invalidConfig: "Ajustes no válidos", taskStart: "No se pudo iniciar la medición", readFailed: "Lectura fallida o fuera de rango", waitingMeasurement: "Esperando una medición", noEcho: "Sin eco válido" },
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
     logAuto: "Auto",
     logDownload: "Descargar",
@@ -3498,6 +3601,24 @@ const I18N = {
     accessSave: "Guardar",
     accessSaved: "Guardado ✓",
     accessError: "No se pudo guardar",
+    pwTitle: "Contraseña",
+    pwOff: "Sin contraseña: cualquier dispositivo de su red puede abrir esta página y usar la API. Puede definir una abajo. Si la olvida, el instalador la sustituye, con el pincho conectado al ordenador por USB.",
+    pwOn: "La página, la API y las actualizaciones inalámbricas piden una contraseña (usuario: admin). Sin HTTPS, los datos siguen viajando sin cifrar por su red; la contraseña no.",
+    pwNew: "Nueva contraseña",
+    pwConfirm: "Confirmar",
+    pwChange: "Cambiar contraseña",
+    pwRemove: "Quitar contraseña",
+    pwRemoveConfirm: "¿Quitar la contraseña? La página y la API quedarán abiertas a cualquier dispositivo de su red.",
+    pwMismatch: "Las dos contraseñas no coinciden",
+    pwEmpty: "Introduzca una contraseña",
+    pwChanged: "Contraseña cambiada ✓",
+    pwCurrent: "Contraseña de actualización actual (definida con el instalador)",
+    pwCurrentWrong: "Contraseña de actualización incorrecta",
+    pwTooMany: "Demasiados intentos: vuelva a intentarlo en unos minutos",
+    pwRemovedRestart: "Contraseña eliminada ✓ El pincho se reinicia…",
+    pwSet: "Definir contraseña",
+    pwSetDone: "Contraseña definida ✓",
+    pwRemoved: "Contraseña quitada ✓",
     mqttSaveFailed: "No guardado",
     mqttStatus: { "disabled": "Desactivado", "connected": "Conectado", "connecting": "Conectando…", "waiting for network": "Esperando la red", "broker unreachable": "Broker inalcanzable", "refused: wrong user or password": "Rechazado: usuario o contraseña incorrectos", "refused by the broker": "Rechazado por el broker", "no answer from the broker": "Sin respuesta del broker", "connection lost": "Conexión perdida", "certificate not trusted": "Certificado no confiable", "secure connection failed": "Fallo en la conexión segura" },
     netModePrefix: "Mode: ",
@@ -3773,6 +3894,12 @@ function applyLang() {
   document.getElementById('lblAccessDesc').textContent = t.accessDesc;
   document.getElementById('lblAccessHosts').textContent = t.accessHosts;
   document.getElementById('btnSaveAccess').textContent = t.accessSave;
+  document.getElementById('lblPwTitle').textContent = t.pwTitle;
+  document.getElementById('lblPwNew').textContent = t.pwNew;
+  document.getElementById('lblPwConfirm').textContent = t.pwConfirm;
+  document.getElementById('lblPwCurrent').textContent = t.pwCurrent;
+  document.getElementById('btnPwRemove').textContent = t.pwRemove;
+  showPasswordState();
   if (lastRefusal) showRefused(lastRefusal);
   setLbl('btnDiagFile', t.diagFile);
   document.getElementById('lblDiagFileHint').textContent = t.diagFileHint;
@@ -4154,6 +4281,9 @@ async function loadAccess() {
     const a = await r.json();
     const box = document.getElementById('accessHosts');
     if (document.activeElement !== box) box.value = (a.extra_hosts || []).join('\n');
+    passwordSet = a.password_set === true;
+    updatePasswordSet = a.update_password_set === true;
+    showPasswordState();
   } catch (e) { /* the page keeps working without it */ }
 }
 // Wi-Fi power saving switch of the Bridge tab; a change is saved and applied at once.
@@ -4227,6 +4357,41 @@ async function saveAccess() {
   btn.textContent = ok ? t.accessSaved : t.accessError;
   btn.style.background = ok ? 'var(--green)' : 'var(--amber)';
   _accessSaveTimer = setTimeout(() => { btn.textContent = (I18N[curLang] || I18N.en).accessSave; btn.style.background = ''; }, 2500);
+}
+// Password of the page and the API (issue #183). This page sets, changes or removes it (once one is set, the page
+// asked for it); the installer replaces it over USB. The browser asks for the new one at the next request.
+let passwordSet = false, updatePasswordSet = false;
+function showPasswordState() {
+  const t = I18N[curLang] || I18N.en;
+  document.getElementById('lblPwState').textContent = passwordSet ? t.pwOn : t.pwOff;
+  document.getElementById('btnPwChange').textContent = passwordSet ? t.pwChange : t.pwSet;
+  document.getElementById('btnPwRemove').style.visibility = passwordSet ? 'visible' : 'hidden';
+  // An update password set with the installer, none for the page yet: the bridge asks for the update password first.
+  document.getElementById('pwCurrentRow').style.display = !passwordSet && updatePasswordSet ? 'flex' : 'none';
+}
+async function savePassword(remove) {
+  const t = I18N[curLang] || I18N.en, note = document.getElementById('pwNote');
+  const a = document.getElementById('pwNew').value, b = document.getElementById('pwConfirm').value;
+  if (remove) { if (!confirm(t.pwRemoveConfirm)) return; }
+  else if (!a) { note.textContent = t.pwEmpty; return; }
+  else if (a !== b) { note.textContent = t.pwMismatch; return; }
+  let ok = false, err = '', restart = false;
+  try {
+    // Form encoding: the bridge decodes it fully, whatever characters the password holds.
+    const body = {password: remove ? '' : a};
+    if (!passwordSet && updatePasswordSet) body.current_password = document.getElementById('pwCurrent').value;
+    const r = await fetch('/api/access', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                                          body: new URLSearchParams(body).toString()});
+    ok = r.ok;
+    const j = await r.json().catch(() => ({}));
+    err = j.error || ''; restart = j.restart === true;
+  } catch (e) { ok = false; }
+  note.textContent = ok ? (remove ? (restart ? t.pwRemovedRestart : t.pwRemoved) : passwordSet ? t.pwChanged : t.pwSetDone)
+                   : err === 'update_password_required' ? t.pwCurrentWrong : err === 'too_many_attempts' ? t.pwTooMany : t.accessError;
+  if (ok) {
+    for (const id of ['pwNew', 'pwConfirm', 'pwCurrent']) document.getElementById(id).value = '';
+    setTimeout(() => location.reload(), restart ? 10000 : 1200);   // after a restart, the bridge needs a few seconds
+  }
 }
 // The API refused this page because of the name it was opened under: say so, with the address that always works.
 let lastRefusal = null;
@@ -5523,6 +5688,7 @@ function applyCardsGrid() {
     }
     cardRows(el);
   });
+  page.querySelectorAll('#extDashboardCards > [data-ext]').forEach(cardRows);
 }
 function renderCards() {
   const page = document.getElementById('page-stove');
@@ -5535,6 +5701,7 @@ function renderCards() {
     host.dataset.sig = sig;
     const blocks = {};
     CARD_IDS.forEach(id => { blocks[id] = cardEl(id); });
+    const extensions = document.getElementById('extDashboardCards');
     host.textContent = '';
     const zone = i => {
       const z = document.createElement('div');
@@ -5551,6 +5718,7 @@ function renderCards() {
       ids.forEach(id => ln.appendChild(blocks[id]));
       host.appendChild(ln);
     });
+    blocks.pellets.closest('.cards-line').appendChild(extensions);
     host.appendChild(zone(lay.lines.length));
   }
   CARD_IDS.forEach(id => {
@@ -5568,7 +5736,7 @@ function renderCards() {
     tools.querySelectorAll('button').forEach(b => { b.onclick = () => moveCard(id, b.dataset.act); });
   });
   host.querySelectorAll('.cards-line').forEach(ln => {
-    ln.classList.toggle('line-empty', ![].some.call(ln.children, el => getComputedStyle(el).display !== 'none'));
+    ln.classList.toggle('line-empty', !Array.from(ln.children).some(el => el.hasAttribute('data-card') && getComputedStyle(el).display !== 'none'));
   });
   document.getElementById('lnkCardsEdit').textContent = editing ? t.cardsDone : t.cardsCustomize;
   document.getElementById('lnkCardsReset').textContent = t.cardsReset;
@@ -5811,7 +5979,8 @@ async function tick() {
   const bcpLanguageTag = t.bcpLanguageTag || 'en-US';
   try {
     const res = await fetch('/api/state');
-    if (res.status === 403) { showRefused(await res.json()); return; }
+    if (res.status === 403) { renderExtensionDashboard({}); showRefused(await res.json()); return; }
+    if (!res.ok) throw new Error(res.status);
     const s = await res.json();
     lastState = s;
     loadEthernet();
@@ -6218,6 +6387,7 @@ async function tick() {
     setSensorPlaceholder();
   } catch(e) {
     setConn(t.offline, '');
+    renderExtensionDashboard({});
     document.getElementById('connBadge').classList.add('off');
     syncConnDot();
   }
@@ -6248,6 +6418,10 @@ async function loadExtensions() {
 }
 // The firmware's messages about the extensions are in English: the ones the page knows are shown translated.
 const EXT_MESSAGES = {
+  'waiting for measurement': 'waitingMeasurement',
+  'no valid echo': 'noEcho',
+  'Cannot start HC-SR04 measurement task': 'taskStart',
+  'Cannot allocate HC-SR04 task semaphore': 'taskStart',
   'Disable the I2C extensions before changing the I2C pins': 'busy',
   'Invalid I2C pin configuration (SDA and SCL must be distinct positive GPIO numbers)': 'badPins',
   'Failed to initialize I2C bus': 'busInitFailed',
@@ -6290,24 +6464,28 @@ function renderExtensionsList() {
   _extMeta.extensions.forEach(ext => {
     const box = document.createElement('div');
     box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px';
+    const name = extLabel(t, ext.id, 'name', ext.name);
     let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
-      '<div><b>' + escHtml(extLabel(t, ext.id, 'name', ext.name)) + '</b> <small style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
+      '<div><b>' + escHtml(name) + '</b> <small id="extStatus_' + escHtml(ext.id) +
+      '" style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
       '<label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-dim)">' + escHtml(t.extEnabled) +
       ' <span class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></span></label></div>';
     if (ext.config_fields && ext.config_fields.length) {
-      html += '<div style="display:flex;gap:10px;flex-wrap:wrap">';
+      html += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">';
       ext.config_fields.forEach(cf => {
         const fid = 'extCfg_' + ext.id + '_' + cf.key;
-        const unit = cf.unit ? ' (' + escHtml(cf.unit) + ')' : '';
+        const label = extLabel(t, ext.id, cf.key, cf.label);
+        const unit = cf.unit ? ' (' + cf.unit + ')' : '';
         if (cf.type === 'bool') {
           html += '<label style="flex:1;min-width:140px;display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--text-dim)">' +
-            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(extLabel(t, ext.id, cf.key, cf.label)) + '</label>';
+            '<input type="checkbox" id="' + escHtml(fid) + '"' + (cf.value === 'true' || cf.value === '1' ? ' checked' : '') + '> ' + escHtml(label) + '</label>';
         } else {
           const type = (cf.type === 'int' || cf.type === 'float') ? 'number' : 'text';
           const step = cf.type === 'float' ? '0.1' : (cf.type === 'int' ? '1' : '');
+          const limits = type === 'number' ? ' min="' + escHtml(cf.min) + '" max="' + escHtml(cf.max) + '" required' : '';
           html += '<label style="flex:1;min-width:130px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--text-dim)">' +
-            '<span>' + escHtml(extLabel(t, ext.id, cf.key, cf.label)) + unit + '</span>' +
-            '<input class="input-text" id="' + escHtml(fid) + '" type="' + type + '"' + (step ? ' step="' + step + '"' : '') +
+            '<span>' + escHtml(label + unit) + '</span>' +
+            '<input class="input-text" id="' + escHtml(fid) + '" type="' + type + '"' + (step ? ' step="' + step + '"' : '') + limits +
             ' value="' + escHtml(cf.value) + '"></label>';
         }
       });
@@ -6342,11 +6520,12 @@ async function saveExtension(id) {
   const ext = _extMeta && _extMeta.extensions ? _extMeta.extensions.find(x => x.id === id) : null;
   if (!ext) return;
   const body = { id, enabled: !!document.getElementById('extEn_' + id).checked };
-  (ext.config_fields || []).forEach(cf => {
+  for (const cf of (ext.config_fields || [])) {
     const el = document.getElementById('extCfg_' + id + '_' + cf.key);
-    if (!el) return;
+    if (!el) continue;
+    if (!el.reportValidity()) return;
     body[cf.key] = (cf.type === 'bool') ? (el.checked ? 'true' : 'false') : el.value;
-  });
+  }
   try {
     const r = await fetch('/api/extensions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
@@ -6363,33 +6542,38 @@ function renderExtensionDashboard(s) {
   const host = document.getElementById('extDashboardCards');
   if (!host) return;
   const exts = s.extensions || {};
+  const t = I18N[curLang] || I18N.en;
+  for (const [id, state] of Object.entries(exts)) {
+    const status = document.getElementById('extStatus_' + id);
+    if (status) status.textContent = '(' + extStatusText(state, t) + ')';
+  }
   const activeIds = Object.keys(exts).filter(id => exts[id] && exts[id].enabled && exts[id].running);
   if (activeIds.length === 0) { host.innerHTML = ''; return; }
   let html = '';
   activeIds.forEach(id => {
     const st = exts[id];
     const meta = (_extMeta && _extMeta.extensions) ? _extMeta.extensions.find(x => x.id === id) : null;
-    const t = I18N[curLang] || I18N.en;
     const title = extLabel(t, id, 'name', meta ? meta.name : id);
     const vals = st.values || {};
     const valMeta = meta && meta.values ? meta.values : [];
     const lines = Object.keys(vals).map(k => {
       const vm = valMeta.find(x => x.key === k);
       const v = vals[k];
-      if (vm && vm.is_binary) {
-        return v ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(extLabel(t, id, k, vm.label)) + '</span>' : '';
+      if (vm?.is_binary || typeof v === 'boolean') {
+        return v === true ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(extLabel(t, id, k, vm ? vm.label : k)) + '</span>' : '';
       }
       const unit = vm && vm.unit ? vm.unit : '';
       const lbl = extLabel(t, id, k, vm ? vm.label : k);
       const txt = v == null ? '--' : (typeof v === 'number' ? v.toFixed(1) : String(v));
       return '<div style="font-size:0.85rem">' + escHtml(lbl) + ': <b>' + escHtml(txt) + '</b>' + (unit ? ' <span class="unit">' + escHtml(unit) + '</span>' : '') + '</div>';
     }).filter(Boolean).join('');
-    // Not a data-card: these cards follow the pellets card and stay out of the layout editor.
+    const status = st.status && st.status !== 'ok' ? '<small role="status">' + escHtml(extStatusText(st, t)) + '</small>' : '';
     html += '<div class="card" data-ext="' + escHtml(id) + '">' +
       '<div class="card-header"><span>' + escHtml(title) + '</span></div>' +
-      '<div style="display:flex;flex-direction:column;gap:4px">' + (lines || '--') + '</div></div>';
+      '<div style="display:flex;flex-direction:column;gap:4px">' + status + (lines || '--') + '</div></div>';
   });
   host.innerHTML = html;
+  Array.from(host.children).forEach(cardRows);
 }
 
 applyLang();
