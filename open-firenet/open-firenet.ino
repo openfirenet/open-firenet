@@ -247,6 +247,7 @@ static const char* rikaModelName(long modelId) {
     case 25: return "SUMO MULTIAIR";
     case 26: return "CONNECT";
     case 29: return "PRIMO MULTIAIR";
+    case 30: return "PARO 2";        // the PARO from serial number 231513409 on (issue #189)
     default: return "RIKA";
   }
 }

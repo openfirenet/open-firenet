@@ -7,6 +7,7 @@
 - Pellet level sensor: a VL53L0X distance sensor wired to the bridge and mounted above the pellets gives the level of the hopper (%), the pellets left (kg) and a low level alert. It is in the release firmware, off until it is enabled in Bridge > Extensions; the README tells how to wire it. Its settings and messages are shown in the language of the page. Contributed by @eisi484. (#185)
 
 ### Changes
+- The stove model 30 is shown as PARO 2 (the PARO from serial number 231513409 on). Its MultiAir is an option: when it is fitted, use the link "My stove has MultiAir" to show its settings. (#189)
 - The amber banner of the web page shows every warning the stove reports, by name: door open, flue gas flap open, pellet lid open, not enough low pressure and the others, instead of only the pellet lid. (#189)
 - The bridge's screen names the stove's error and warning in its alert (for example "Not ignited", "Door open", "Flue gas flap open") instead of a code or only the pellet lid. (#189)
 - The stove error banner of the web page names every error the stove reports, also on firmware 2.26 to 2.29 (where it named only "pellet tank empty" and showed the others as a number), with the same words as the Home Assistant integration. (openfirenet/open-firenet-ha#88)
