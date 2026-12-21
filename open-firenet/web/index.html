@@ -5941,7 +5941,7 @@ function renderSensors(sObj, filterText) {
         6: 'KAPO (6)', 7: 'MIRO (7)', 8: 'COMO (8)', 9: 'REVO (9)', 10: 'INTERNO (10)', 11: 'FILO (11)',
         12: 'SUMO (12)', 13: 'DOMO (13)', 14: 'CORSO (14)', 15: 'INDUO II (15)', 16: 'REVIVO (16)', 17: 'PARO (17)',
         18: 'LIVO (18)', 19: 'COMO II (19)', 20: 'REVO II (20)', 21: 'COSMO (21)', 22: 'SONO (22)',
-        23: 'DOMO BACK (23)', 24: 'PK E (24)', 25: 'SUMO MULTIAIR (25)', 26: 'CONNECT (26)', 29: 'PRIMO MULTIAIR (29)'
+        23: 'DOMO BACK (23)', 24: 'PK E (24)', 25: 'SUMO MULTIAIR (25)', 26: 'CONNECT (26)', 29: 'PRIMO MULTIAIR (29)', 30: 'PARO 2 (30)'
       };
       const mFallback = ((I18N[curLang] || I18N.en).modelFallback + ' ') + v;
       v = (v === 5 && sObj.fabNumber === 2) ? 'ANIMO PURE (5)' : (mNames[v] || mFallback);   // fabNumber 2 = ANIMO make
@@ -6139,7 +6139,7 @@ async function tick() {
       6: 'KAPO', 7: 'MIRO', 8: 'COMO', 9: 'REVO', 10: 'INTERNO', 11: 'FILO',
       12: 'SUMO', 13: 'DOMO', 14: 'CORSO', 15: 'INDUO II', 16: 'REVIVO', 17: 'PARO',
       18: 'LIVO', 19: 'COMO II', 20: 'REVO II', 21: 'COSMO', 22: 'SONO',
-      23: 'DOMO BACK', 24: 'PK E', 25: 'SUMO MULTIAIR', 26: 'CONNECT', 29: 'PRIMO MULTIAIR'
+      23: 'DOMO BACK', 24: 'PK E', 25: 'SUMO MULTIAIR', 26: 'CONNECT', 29: 'PRIMO MULTIAIR', 30: 'PARO 2'
     };
     // model is null until the stove has posted it (no more DOMO default): show plain "RIKA" meanwhile.
     const mId = stObj.model != null ? stObj.model : (rawS.model != null ? rawS.model : null);
