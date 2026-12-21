@@ -24,44 +24,75 @@ int main() {
 
   // Nonces.
   Nonces n; n.key = "testkey";
-  const std::string nonce = "0000012c84370e0866382746104dd4306cf3bbe3";
+  const std::string nonce = "0000012c0000000037f92ab7c1992b3642d8b70bac5f4f08";
   check(n.make(300) == nonce, "nonce made at 300 s");
+  check(n.make(300) == "0000012c0000000168a3af8e6b4f59b9bb71a0400989952a", "each challenge has its own nonce");
   check(n.check(nonce, 300) == Nonces::GOOD, "fresh nonce");
   check(n.check(nonce, 300 + NONCE_TTL) == Nonces::GOOD, "nonce at the end of its life");
   check(n.check(nonce, 301 + NONCE_TTL) == Nonces::STALE, "old nonce");
   check(n.check(nonce, 299) == Nonces::STALE, "nonce from the future (made before a restart)");
   Nonces other; other.key = "another start";
   check(other.check(nonce, 300) == Nonces::BAD, "nonce of another start");
-  check(n.check("0000012d84370e0866382746104dd4306cf3bbe3", 301) == Nonces::BAD, "nonce with a changed time");
+  check(n.check("0000012d0000000037f92ab7c1992b3642d8b70bac5f4f08", 301) == Nonces::BAD, "nonce with a changed time");
+  check(n.check("0000012c0000000137f92ab7c1992b3642d8b70bac5f4f08", 301) == Nonces::BAD, "nonce with a changed serial");
   check(n.check("short", 300) == Nonces::BAD, "malformed nonce");
 
-  // Digest check.
+  // Digest check, each with a fresh replay table.
   const std::string h1 = ha1("s3cret");
-  check(verify("", "GET", "/api/state", h1, n, 300) == MISSING, "no header");
-  check(verify("Basic YWRtaW46czNjcmV0", "GET", "/api/state", h1, n, 300) == MISSING, "Basic is not accepted");
-  std::string good = header(nonce, "/api/state?x=1", "00000001", "abcdef", "8518f96a3a4e6343eea142a23ecc6147");
-  check(verify(good, "GET", "/api/state", h1, n, 310) == GRANTED, "right password");
-  check(verify(header(nonce, "/api/state?x=1", "00000001", "abcdef", "8518F96A3A4E6343EEA142A23ECC6147"), "GET", "/api/state", h1, n, 310) == GRANTED, "response in capitals");
-  check(verify(good, "GET", "/api/state", ha1("other"), n, 310) == WRONG, "wrong password");
-  check(verify(header(nonce, "/api/state?x=1", "00000001", "abcdef", "8518f96a3a4e6343eea142a23ecc6147", "root"), "GET", "/api/state", h1, n, 310) == WRONG, "wrong user");
-  check(verify(good, "POST", "/api/state", h1, n, 310) == WRONG, "the response is bound to the method");
-  check(verify(good, "GET", "/api/controls", h1, n, 310) == INVALID, "the response is for another address");
-  check(verify(good, "GET", "/api/state", h1, n, 1000) == STALE, "right password, old nonce");
-  check(verify(good, "GET", "/api/state", h1, other, 310) == INVALID, "nonce of another start");
-  check(verify(header(nonce, "/api/state?x=1", "00000001", "abcdef", "8518f96a3a4e6343eea142a23ecc6147", "admin", "Other"), "GET", "/api/state", h1, n, 310) == INVALID, "other realm");
-  check(verify(header(nonce, "/api/controls", "00000002", "xyz", "abc2d1c66cfb2dc55da124ddf47b243f"), "POST", "/api/controls", h1, n, 310) == GRANTED, "POST");
-  check(verify(header(nonce, "http://open-firenet.local/api/controls", "00000002", "xyz", "abc2d1c66cfb2dc55da124ddf47b243f"), "POST", "/api/controls", h1, n, 310) == WRONG,
+  auto v = [](const std::string& hd, const char* method, const char* path, const std::string& stored, const Nonces& ns, uint32_t now) {
+    Replays fresh; return verify(hd, method, path, stored, ns, fresh, now);
+  };
+  check(v("", "GET", "/api/state", h1, n, 300) == MISSING, "no header");
+  check(v("Basic YWRtaW46czNjcmV0", "GET", "/api/state", h1, n, 300) == MISSING, "Basic is not accepted");
+  std::string good = header(nonce, "/api/state?x=1", "00000001", "abcdef", "c2b5de706311665bfdd97229b6615528");
+  check(v(good, "GET", "/api/state", h1, n, 310) == GRANTED, "right password");
+  check(v(header(nonce, "/api/state?x=1", "00000001", "abcdef", "C2B5DE706311665BFDD97229B6615528"), "GET", "/api/state", h1, n, 310) == GRANTED, "response in capitals");
+  check(v(good, "GET", "/api/state", ha1("other"), n, 310) == WRONG, "wrong password");
+  check(v(header(nonce, "/api/state?x=1", "00000001", "abcdef", "c2b5de706311665bfdd97229b6615528", "root"), "GET", "/api/state", h1, n, 310) == WRONG, "wrong user");
+  check(v(good, "POST", "/api/state", h1, n, 310) == WRONG, "the response is bound to the method");
+  check(v(good, "GET", "/api/controls", h1, n, 310) == INVALID, "the response is for another address");
+  check(v(good, "GET", "/api/state", h1, n, 1000) == STALE, "right password, old nonce");
+  check(v(good, "GET", "/api/state", h1, other, 310) == INVALID, "nonce of another start");
+  check(v(header(nonce, "/api/state?x=1", "00000001", "abcdef", "c2b5de706311665bfdd97229b6615528", "admin", "Other"), "GET", "/api/state", h1, n, 310) == INVALID, "other realm");
+  check(v(header(nonce, "/api/controls", "00000002", "xyz", "ca484f4c4c376c2a768eb97a4c4362f1"), "POST", "/api/controls", h1, n, 310) == GRANTED, "POST");
+  check(v(header(nonce, "http://open-firenet.local/api/controls", "00000003", "xyz", "50194968f643aa959415ec578f58a3b2"), "POST", "/api/controls", h1, n, 310) == WRONG,
         "absolute uri: compared by path, hashed as sent");
   std::string rfc2069 = "Digest username=\"admin\", realm=\"Open Firenet\", nonce=\"" + nonce + "\", uri=\"/\", response=\"6c46f44da0b8a6865dfb35b19d313a7b\"";
-  check(verify(rfc2069, "GET", "/", h1, n, 310) == GRANTED, "without qop (RFC 2069)");
-  check(verify("Digest username=\"admin\", realm=\"Open Firenet\"", "GET", "/", h1, n, 310) == INVALID, "incomplete header");
+  check(v(rfc2069, "GET", "/", h1, n, 310) == INVALID, "without qop (RFC 2069): refused, it has no counter");
+  check(v(header(nonce, "/api/state?x=1", "1", "abcdef", "c2b5de706311665bfdd97229b6615528"), "GET", "/api/state", h1, n, 310) == INVALID, "nc not 8 hex digits");
+  check(v("Digest username=\"admin\", realm=\"Open Firenet\"", "GET", "/", h1, n, 310) == INVALID, "incomplete header");
   check(param("a=\"x\\\"y\", b=2 , c=\"3\"", "b") == "2" && param("a=\"x\\\"y\", b=2 , c=\"3\"", "a") == "x\"y", "header parameters");
 
+  // Replays: each nonce counter is accepted once.
+  auto req = [&](const std::string& non, uint32_t count) {
+    char nc[9]; std::snprintf(nc, sizeof nc, "%08x", (unsigned)count);
+    std::string resp = md5Hex(h1 + ":" + non + ":" + nc + ":c:auth:" + md5Hex("GET:/api/state"));
+    return header(non, "/api/state", nc, "c", resp);
+  };
+  {
+    Replays rp;
+    check(verify(good, "GET", "/api/state", h1, n, rp, 310) == GRANTED, "first use of a counter");
+    check(verify(good, "GET", "/api/state", h1, n, rp, 311) == STALE, "the same request again is refused");
+    check(verify(req(nonce, 3), "GET", "/api/state", h1, n, rp, 311) == GRANTED, "next counter");
+    check(verify(req(nonce, 2), "GET", "/api/state", h1, n, rp, 311) == GRANTED, "a counter arriving late");
+    check(verify(req(nonce, 2), "GET", "/api/state", h1, n, rp, 311) == STALE, "a late counter only once");
+    check(verify(req(nonce, 3 + Replays::WINDOW), "GET", "/api/state", h1, n, rp, 312) == GRANTED, "a jump ahead");
+    check(verify(req(nonce, 3), "GET", "/api/state", h1, n, rp, 312) == STALE, "below the window: refused");
+    check(verify(req(n.make(320), Replays::WINDOW + 1), "GET", "/api/state", h1, n, rp, 320) == STALE, "a new nonce starts low");
+    // Fill the table with other nonces: the first one, used least recently, is forgotten and can no longer be replayed.
+    for (int i = 0; i < Replays::SLOTS; i++) check(verify(req(n.make(400 + i), 1), "GET", "/api/state", h1, n, rp, 400 + i) == GRANTED, "other client");
+    check(verify(good, "GET", "/api/state", h1, n, rp, 500) == STALE, "a forgotten nonce is refused");
+    Nonces again = n; again.serial = 1;                // a nonce made at 300 that the table never saw
+    check(verify(req(again.make(300), 1), "GET", "/api/state", h1, n, rp, 500) == STALE, "an unseen nonce older than a forgotten one is refused");
+    check(verify(req(n.make(500), 1), "GET", "/api/state", h1, n, rp, 500) == GRANTED, "a new nonce works");
+  }
+
   // Challenge.
-  std::string c = challenge(n, 300, true);
+  Nonces cn; cn.key = "testkey";
+  std::string c = challenge(cn, 300, true);
   check(c.find("nonce=\"" + nonce + "\"") != std::string::npos && c.find("stale=true") != std::string::npos &&
         c.find("qop=\"auth\"") != std::string::npos && c.find("realm=\"Open Firenet\"") != std::string::npos, "challenge");
-  check(challenge(n, 300, false).find("stale") == std::string::npos, "challenge without stale");
+  check(challenge(cn, 300, false).find("stale") == std::string::npos, "challenge without stale");
 
   // Paths.
   check(protectedPath("/") && protectedPath("/api/state") && protectedPath("/api/controls") && protectedPath("/log"), "protected paths");

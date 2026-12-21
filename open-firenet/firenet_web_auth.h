@@ -4,10 +4,12 @@
 // The web server of the Arduino core has a Digest check of its own, but it keeps a single nonce for the whole
 // server: each new challenge cancels the nonce of every other client, and Home Assistant polling every few seconds
 // would keep logging the owner's browser out (and the other way round). Here the nonce carries its own proof: the
-// time it was made and a keyed hash of that time, with a key drawn at each start. Any nonce the bridge made in the
-// last NONCE_TTL seconds is good for any client; an older one is answered "stale", and browsers and Home Assistant
-// then retry with a new one without asking the owner again. The nonce counter is not checked: a request captured on
-// the network can be replayed until its nonce ages out, which plain HTTP cannot prevent anyway.
+// time it was made, a serial number, and a keyed hash of both, with a key drawn at each start. Any nonce the bridge
+// made in the last NONCE_TTL seconds is good; an older one is answered "stale", and browsers and Home Assistant then
+// retry with a new one without asking the owner again.
+//
+// Against replays (a request captured on the network and sent again), qop=auth is required and the nonce counter
+// (nc) is checked (Replays): each counter is accepted once per nonce.
 //
 // Only HA1 = MD5("admin:Open Firenet:<password>") is stored, never the password. After repeated wrong passwords from
 // one address, that address is refused for a while (Throttle).
@@ -16,6 +18,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -89,24 +92,75 @@ inline bool sameText(const std::string& a, const std::string& b) {
 }
 
 // ---- nonces --------------------------------------------------------------------------------------------------------
-// nonce = 8 hex digits of the time it was made (seconds since start) + MD5(key:time).
+// nonce = 8 hex digits of the time it was made (seconds since start) + 8 hex digits of a serial number + MD5(key:time:
+// serial). The serial number gives each challenge its own nonce, so that two clients never share one (each counts its
+// own nc from 1).
 struct Nonces {
   std::string key;                                    // drawn at each start: the nonces of a previous start are refused
+  uint32_t serial = 0;
 
-  std::string make(uint32_t now) const {
-    char t[9]; std::snprintf(t, sizeof t, "%08x", (unsigned)now);
-    return std::string(t) + md5Hex(key + ":" + t);
+  std::string make(uint32_t now) {
+    char t[9], n[9];
+    std::snprintf(t, sizeof t, "%08x", (unsigned)now);
+    std::snprintf(n, sizeof n, "%08x", (unsigned)serial++);
+    return std::string(t) + n + md5Hex(key + ":" + t + ":" + n);
   }
   std::string opaque() const { return md5Hex("opaque:" + key); }
   enum Check { GOOD, STALE, BAD };
-  Check check(const std::string& nonce, uint32_t now) const {
-    if (nonce.size() != 40) return BAD;
-    std::string t = nonce.substr(0, 8);
-    for (char c : t) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return BAD;
-    if (!sameText(nonce.substr(8), md5Hex(key + ":" + t))) return BAD;
-    uint32_t made = (uint32_t)std::strtoul(t.c_str(), nullptr, 16);
-    if (made > now || now - made > NONCE_TTL) return STALE;
+  // `made` gets the time the nonce was made when it is GOOD or STALE.
+  Check check(const std::string& nonce, uint32_t now, uint32_t* made = nullptr) const {
+    if (nonce.size() != 48) return BAD;
+    for (size_t i = 0; i < 16; i++) { char c = nonce[i]; if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return BAD; }
+    std::string t = nonce.substr(0, 8), n = nonce.substr(8, 8);
+    if (!sameText(nonce.substr(16), md5Hex(key + ":" + t + ":" + n))) return BAD;
+    uint32_t when = (uint32_t)std::strtoul(t.c_str(), nullptr, 16);
+    if (made) *made = when;
+    if (when > now || now - when > NONCE_TTL) return STALE;
     return GOOD;
+  }
+};
+
+// ---- replays -------------------------------------------------------------------------------------------------------
+// For the nonces in use, the highest nc seen and which of the WINDOW counters below it were seen: requests sent
+// together can arrive out of order, and each counter is accepted once. A nonce not in the table is accepted only with
+// a small nc and only if it was made after every nonce the table had to forget (`floor`): a forgotten nonce cannot be
+// replayed. A refused counter is answered "stale": a real client then takes a new nonce and retries by itself.
+struct Replays {
+  static constexpr int SLOTS = 16;
+  static constexpr uint32_t WINDOW = 64;
+  struct Slot { std::string id; uint32_t made = 0, top = 0, used = 0; uint64_t seen = 0; };
+  Slot slots[SLOTS];
+  uint32_t floor = 0;
+  bool anyForgotten = false;
+
+  bool accept(const std::string& nonce, uint32_t made, uint32_t nc, uint32_t now) {
+    if (nc == 0) return false;
+    const std::string id = nonce.substr(0, 16);       // time + serial: unique per nonce
+    for (auto& s : slots) {
+      if (s.id != id) continue;
+      s.used = now;
+      if (nc > s.top) {
+        uint32_t shift = nc - s.top;
+        s.seen = shift >= WINDOW ? 0 : s.seen << shift;
+        s.seen |= 1; s.top = nc;
+        return true;
+      }
+      uint32_t back = s.top - nc;
+      if (back >= WINDOW || (s.seen >> back) & 1) return false;
+      s.seen |= (uint64_t)1 << back;
+      return true;
+    }
+    if (nc > WINDOW || (anyForgotten && made <= floor)) return false;
+    Slot* free = nullptr;
+    for (auto& s : slots) if (s.id.empty() || now - s.made > NONCE_TTL) { free = &s; break; }
+    if (!free) {                                      // forget the nonce used least recently
+      free = &slots[0];
+      for (auto& s : slots) if (s.used < free->used) free = &s;
+      if (!anyForgotten || free->made > floor) floor = free->made;
+      anyForgotten = true;
+    }
+    free->id = id; free->made = made; free->top = nc; free->seen = 1; free->used = now;
+    return true;
   }
 };
 
@@ -152,7 +206,7 @@ enum Result {
 
 // Checks an Authorization header against the stored HA1. `path` is the request's path, without its query.
 inline Result verify(const std::string& authorization, const std::string& method, const std::string& path,
-                     const std::string& storedHa1, const Nonces& nonces, uint32_t now) {
+                     const std::string& storedHa1, const Nonces& nonces, Replays& replays, uint32_t now) {
   if (authorization.size() < 7 || authorization.compare(0, 7, "Digest ") != 0) return MISSING;
   std::string h = authorization.substr(7);
   std::string user = param(h, "username"), realm = param(h, "realm"), nonce = param(h, "nonce"), uri = param(h, "uri");
@@ -164,20 +218,24 @@ inline Result verify(const std::string& authorization, const std::string& method
   size_t scheme = uriPath.find("://");                // absolute form ("http://host/path")
   if (scheme != std::string::npos) { size_t s = uriPath.find('/', scheme + 3); uriPath = s == std::string::npos ? "/" : uriPath.substr(s); }
   if (uriPath != path) return INVALID;
-  if (!qop.empty() && (qop != "auth" || nc.empty() || cnonce.empty())) return INVALID;
-  Nonces::Check n = nonces.check(nonce, now);
+  // qop=auth only: its counter is what stops replays. Every client met (browsers, curl, requests, aiohttp) sends it.
+  if (qop != "auth" || nc.size() != 8 || cnonce.empty()) return INVALID;
+  for (char c : nc) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return INVALID;
+  uint32_t made = 0;
+  Nonces::Check n = nonces.check(nonce, now, &made);
   if (n == Nonces::BAD) return INVALID;
   std::string ha2 = md5Hex(method + ":" + uri);
-  std::string expected = qop.empty() ? md5Hex(storedHa1 + ":" + nonce + ":" + ha2)
-                                     : md5Hex(storedHa1 + ":" + nonce + ":" + nc + ":" + cnonce + ":" + qop + ":" + ha2);
+  std::string expected = md5Hex(storedHa1 + ":" + nonce + ":" + nc + ":" + cnonce + ":" + qop + ":" + ha2);
   std::string got = response;
   for (char& c : got) if (c >= 'A' && c <= 'F') c = (char)(c - 'A' + 'a');
   if (user != USER || !sameText(got, expected)) return WRONG;
-  return n == Nonces::STALE ? STALE : GRANTED;
+  if (n == Nonces::STALE) return STALE;
+  // Only a right answer is counted: without the password, nobody can fill the table.
+  return replays.accept(nonce, made, (uint32_t)std::strtoul(nc.c_str(), nullptr, 16), now) ? GRANTED : STALE;
 }
 
 // The WWW-Authenticate header of a 401.
-inline std::string challenge(const Nonces& nonces, uint32_t now, bool stale) {
+inline std::string challenge(Nonces& nonces, uint32_t now, bool stale) {
   return std::string("Digest realm=\"") + REALM + "\", qop=\"auth\", algorithm=MD5, nonce=\"" + nonces.make(now) +
          "\", opaque=\"" + nonces.opaque() + "\"" + (stale ? ", stale=true" : "");
 }

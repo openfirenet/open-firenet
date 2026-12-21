@@ -26,7 +26,9 @@ info:
     `curl --digest -u admin:PASSWORD http://open-firenet.local/api/state`, `requests.auth.HTTPDigestAuth` in Python,
     `aiohttp.DigestAuthMiddleware`. Basic authentication is not accepted: the bridge speaks plain HTTP, and Digest
     never sends the password itself. Without it the answer is 401 with a `WWW-Authenticate` challenge; a nonce is
-    good for 10 minutes and across clients, an older one gets `stale=true`. After 5 wrong passwords in a row from one
+    good for 10 minutes, an older one gets `stale=true`. `qop=auth` is required, and each nonce count (`nc`) is
+    accepted once per nonce: a request sent again as it was gets `stale=true` too, and clients then retry with a new
+    nonce by themselves. After 5 wrong passwords in a row from one
     address, that address gets 429 with `Retry-After` for 30 seconds, then twice as long at each new series (at most
     15 minutes). The password is set, changed or removed with `POST /api/access`, or over USB with the installer
     (serial command `SETWEBPASS:<password>`), which also replaces a forgotten one. It is also the password of

@@ -101,6 +101,7 @@ static String jsonHealth(bool forMqtt);   // defined with the bridge health code
 static String g_otaHash;                  // SHA-256 of the update password, empty when none (see loadOtaPassword)
 static String g_webHa1;                   // Digest HA1 of the password of the page and the API, empty when they are open (see firenet_web_auth.h)
 static firenet::webauth::Nonces   g_webNonces;
+static firenet::webauth::Replays  g_webReplays;   // nonce counters already used (see firenet_web_auth.h)
 static firenet::webauth::Throttle g_webThrottle;
 // Wi-Fi power saving (modem sleep), the owner's choice in the Bridge tab (issue #82). On, the default: the chip
 // sleeps between the access point's beacons, so it runs cooler and draws less from the stove's USB port, and an
@@ -1388,7 +1389,7 @@ static bool webAuth(WebServer& server, const std::string& path, Middleware::Call
   HTTPMethod m = server.method();
   const char* method = m == HTTP_GET ? methods[0] : m == HTTP_POST ? methods[1] : m == HTTP_DELETE ? methods[2] : m == HTTP_PUT ? methods[3]
                      : m == HTTP_PATCH ? methods[4] : m == HTTP_HEAD ? methods[5] : m == HTTP_OPTIONS ? methods[6] : "";
-  Result r = verify(server.header("Authorization").c_str(), method, path, g_webHa1.c_str(), g_webNonces, now);
+  Result r = verify(server.header("Authorization").c_str(), method, path, g_webHa1.c_str(), g_webNonces, g_webReplays, now);
   if (r == GRANTED) { g_webThrottle.granted(ip); return next(); }
   if (r == WRONG) { g_webThrottle.failed(ip, now); DBG.printf("[web] wrong password from %s\n", server.client().remoteIP().toString().c_str()); }
   server.sendHeader("WWW-Authenticate", challenge(g_webNonces, now, r == STALE).c_str());
