@@ -12,6 +12,9 @@
 - The bridge's screen names the stove's error and warning in its alert (for example "Not ignited", "Door open", "Flue gas flap open") instead of a code or only the pellet lid. (#189)
 - The stove error banner of the web page names every error the stove reports, also on firmware 2.26 to 2.29 (where it named only "pellet tank empty" and showed the others as a number), with the same words as the Home Assistant integration. (openfirenet/open-firenet-ha#88)
 
+### Fixes
+- ESP32-S3 Pocket Dongle: "Dim the backlight" did nothing, the firmware cannot drive the backlight of this board. It now darkens the picture instead (0% gives a black screen; the backlight stays on). The brightness setting still has no effect on this board. (#189)
+
 ## v5.4.0 (2026-12-10)
 
 ### New
