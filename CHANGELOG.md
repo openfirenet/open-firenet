@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- HC-SR04 readings now use the median of seven pulses to reject isolated reflections. A missing echo immediately invalidates readings and clears the filter.
+
 ### New
 - Extensions: the firmware can now hold optional modules for sensors added to the bridge, such as the pellet level sensors below. Each one is set up in a new "Extensions" tab of the bridge settings, with shared bus pins for I2C modules, publishes its values in `/api/state` (`extensions`) and over MQTT with Home Assistant discovery, and is described at `/api/extensions`. A module that keeps failing is stopped and started again later. Contributed by @eisi484. (#156)
 - Pellet level sensor: a VL53L0X distance sensor wired to the bridge and mounted above the pellets gives the level of the hopper (%), the pellets left (kg) and a low level alert. It is in the release firmware, off until it is enabled in Bridge > Extensions; the README tells how to wire it. Its settings and messages are shown in the language of the page. Contributed by @eisi484. (#185)

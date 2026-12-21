@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <math.h>
 
 namespace firenet {
@@ -41,5 +43,31 @@ inline Hcsr04Reading hcsr04ReadingFromPulse(unsigned long duration, const Hcsr04
   const int fill = hcsr04FillPercent(distance, cfg.fullDistanceCm, cfg.emptyDistanceCm);
   return {true, distance, fill, fill <= cfg.alertPercent};
 }
+
+// One sample per second. A majority of four follows a refill or a real drop,
+// while isolated reflections cannot directly change the level or alarm.
+class Hcsr04Filter {
+ public:
+  Hcsr04Reading push(unsigned long duration, const Hcsr04Config& cfg) {
+    if (!hcsr04ReadingFromPulse(duration, cfg).valid) {
+      count_ = next_ = 0;
+      return {};  // Never publish stale data when the echo is lost.
+    }
+    pulses_[next_] = duration;
+    next_ = (next_ + 1) % pulses_.size();
+    if (count_ < pulses_.size()) ++count_;
+
+    // During startup use the largest odd prefix to avoid averaging two echoes.
+    auto sorted = pulses_;
+    const size_t n = count_ % 2 ? count_ : count_ - 1;
+    std::sort(sorted.begin(), sorted.begin() + n);
+    return hcsr04ReadingFromPulse(sorted[n / 2], cfg);
+  }
+
+ private:
+  std::array<unsigned long, 7> pulses_{};
+  size_t count_ = 0;
+  size_t next_ = 0;
+};
 
 }  // namespace firenet

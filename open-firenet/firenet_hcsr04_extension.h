@@ -175,13 +175,14 @@ class Hcsr04Extension : public Extension {
   }
 
   void measure() {
+    Hcsr04Filter filter;  // A new task starts with the current calibration and no history.
     do {
       digitalWrite(cfg_.triggerPin, LOW);
       delayMicroseconds(2);
       digitalWrite(cfg_.triggerPin, HIGH);
       delayMicroseconds(10);
       digitalWrite(cfg_.triggerPin, LOW);
-      const Hcsr04Reading reading = hcsr04ReadingFromPulse(pulseIn(cfg_.echoPin, HIGH, 30000UL), cfg_);
+      const Hcsr04Reading reading = filter.push(pulseIn(cfg_.echoPin, HIGH, 30000UL), cfg_);
       portENTER_CRITICAL(&readingMux_);
       pending_ = reading;
       sampleReady_ = true;

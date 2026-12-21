@@ -19,7 +19,35 @@ static void checkInt(const char* name, int actual, int expected) {
   failures++;
 }
 
+static void testFilter() {
+  const firenet::Hcsr04Config cfg{14, 13, 60, 4, 18};
+  firenet::Hcsr04Filter filter;
+  checkInt("first valid sample", filter.push(1988, cfg).fillPercent, 46);
+  checkInt("startup spike", filter.push(400, cfg).fillPercent, 46);
+  for (int i = 0; i < 7; ++i) filter.push(1988, cfg);
+  for (auto pulse : {1913UL, 2117UL, 1713UL, 1989UL, 1988UL, 1988UL, 1988UL}) {
+    auto reading = filter.push(pulse, cfg);
+    checkInt("no spurious jumps", reading.fillPercent, 46);
+    check("distance follows median", fabsf(reading.distanceCm - 34.28f) < 0.03f, true);
+  }
+  for (int i = 0; i < 3; ++i)
+    check("transient low rejected", filter.push(50 * 58, cfg).lowLevel, false);
+  auto low = filter.push(50 * 58, cfg);
+  checkInt("sustained drop to threshold", low.fillPercent, 18);
+  check("threshold alert", low.lowLevel, true);
+  for (int i = 0; i < 3; ++i)
+    check("transient full rejected", filter.push(4 * 58, cfg).lowLevel, true);
+  auto refill = filter.push(4 * 58, cfg);
+  checkInt("real refill", refill.fillPercent, 100);
+  check("refill clears alert", refill.lowLevel, false);
+  check("lost echo immediately invalid", filter.push(0, cfg).valid, false);
+  checkInt("old history cleared", filter.push(60 * 58, cfg).fillPercent, 0);
+  check("out of range invalid", filter.push(401 * 58, cfg).valid, false);
+  checkInt("recovers immediately", filter.push(1988, cfg).fillPercent, 46);
+}
+
 int main() {
+  testFilter();
   checkInt("empty hopper", firenet::hcsr04FillPercent(60.0f, 5, 60), 0);
   checkInt("half full", firenet::hcsr04FillPercent(32.5f, 5, 60), 50);
   checkInt("full at calibrated distance", firenet::hcsr04FillPercent(5.0f, 5, 60), 100);
@@ -80,6 +108,6 @@ int main() {
   check("disabling releases its pins", manager.pinRegistry().isAvailable(13) && manager.pinRegistry().isAvailable(14), true);
 
   if (failures) return 1;
-  puts("HC-SR04 calibration tests passed");
+  puts("HC-SR04 calibration and filtering tests passed");
   return 0;
 }
