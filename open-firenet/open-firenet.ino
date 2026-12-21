@@ -67,8 +67,10 @@ static String g_dispBootBoard = kDefaultBoard; // the choice the running firmwar
 static firenet::DummyExtension g_dummyExt;
 #endif
 
+// The pellet level sensor (VL53L0X) is part of the release builds, off until it is turned on in the Extensions tab.
+// Build with -DFIRENET_EXT_PELLET=0 to leave it out (and do without the VL53L0X library).
 #ifndef FIRENET_EXT_PELLET
-#define FIRENET_EXT_PELLET 0
+#define FIRENET_EXT_PELLET 1
 #endif
 #if FIRENET_EXT_PELLET
 #include "pellet_extension.h"
@@ -247,6 +249,7 @@ static const char* rikaModelName(long modelId) {
     case 25: return "SUMO MULTIAIR";
     case 26: return "CONNECT";
     case 29: return "PRIMO MULTIAIR";
+    case 30: return "PARO 2";        // the PARO from serial number 231513409 on (issue #189)
     default: return "RIKA";
   }
 }
@@ -885,6 +888,9 @@ static void updateDisplay() {
     if (m.sensors.count("logRuntime") && sensorValue(m, "logRuntime", 0) > 0) d.logHours = (int)(sensorValue(m, "logRuntime", 0) / 60);
     d.errCode = sensorValue(m, "errMask32", 0);
     d.hopperOpen = m.sensors.count("hopperLidClosed") && sensorValue(m, "hopperLidClosed", 1) == 0;
+    d.warnCode = sensorValue(m, "statusWarning", 0);
+    d.numericLink = m.v0_linked;
+    d.v1 = m.version_profile == 2;
   }
   snprintf(d.ip, sizeof d.ip, "%s", firenet::networkIP().toString().c_str());
   d.wifi = g_isApMode || WiFi.status() == WL_CONNECTED;

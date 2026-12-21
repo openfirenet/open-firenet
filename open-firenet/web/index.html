@@ -694,7 +694,7 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
 .state-icon-box .ic { width: 30px; height: 30px; }
 .state-icon-box.active { color: #f97316; }
 .mode-btn .m-icon .ic { width: 1.5rem; height: 1.5rem; }
-#refusedBanner .ic, #linkHintBanner .ic, #hopperLidBanner .ic { color: var(--amber); }
+#refusedBanner .ic, #linkHintBanner .ic, #stoveWarningBanner .ic { color: var(--amber); }
 #stoveErrorBanner .ic { color: #ef4444; }
 #apBanner .ic { color: var(--blue); }
 /* Colour trial: one hue per icon, filled for the "solid" shapes */
@@ -803,10 +803,10 @@ input:checked + .slider-switch:before { transform: translateX(20px); background-
     </div>
   </div>
 
-  <div id="hopperLidBanner" style="display:none;background:rgba(245,158,11,0.15);border:1px solid var(--amber);border-radius:10px;padding:12px 16px;font-size:0.9rem;align-items:center;gap:12px">
+  <div id="stoveWarningBanner" style="display:none;background:rgba(245,158,11,0.15);border:1px solid var(--amber);border-radius:10px;padding:12px 16px;font-size:0.9rem;align-items:center;gap:12px">
     <span class="ic-slot ic-lg" data-ic="triangle-alert"></span>
     <div>
-      <b id="hopperLidBannerTitle">Trappe du réservoir à pellets ouverte</b>
+      <b id="stoveWarningBannerTitle"></b>
     </div>
   </div>
 
@@ -1868,11 +1868,12 @@ const I18N = {
     extOk: "OK",
     extStopped: "Arrêtée",
     extNotStarted: "Non démarrée",
-    extWaitingMeasurement: "En attente de mesure",
-    extNoEcho: "Aucun écho valide",
-    hcsr04Name: "Niveau de la trémie (HC-SR04)",
-    hcsr04Fields: { empty_dist_cm: "Distance à vide", full_dist_cm: "Distance à plein", alert_percent: "Seuil de niveau bas" },
     extFault: "En panne, nouvel essai automatique",
+    extTexts: {
+      pellet_level: { name: "Capteur de niveau de pellets (VL53L0X)", tank_height_cm: "Hauteur du réservoir", min_distance_cm: "Distance réservoir plein", capacity_kg: "Capacité du réservoir", low_threshold_percent: "Alerte niveau bas sous", distance_cm: "Distance", level_percent: "Niveau", remaining_kg: "Restant", low: "Niveau de pellets bas" },
+      hcsr04: { name: "Niveau de la trémie (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distance à vide", full_dist_cm: "Distance à plein", alert_percent: "Seuil de niveau bas", distance_cm: "Distance", fill_percent: "Niveau", low_level: "Niveau de pellets bas" }
+    },
+    extMsg: { busy: "Désactivez les extensions I2C avant de changer les broches I2C", badPins: "SDA et SCL doivent être deux numéros de GPIO différents", busInitFailed: "Le bus I2C n'a pas pu démarrer", noPins: "Indiquez d'abord les broches I2C", initFailed: "Le capteur n'a pas pu démarrer", invalidValue: "Valeur invalide", i2cNotReady: "Bus I2C pas prêt", notFound: "Capteur introuvable à l'adresse I2C 0x29", taskStuck: "La mesure précédente ne s'est pas arrêtée : redémarrez la clé", minDistance: "La distance réservoir plein doit être plus petite que la hauteur du réservoir", invalidConfig: "Réglages invalides", taskStart: "La mesure n'a pas pu démarrer", readFailed: "Lecture échouée ou hors plage", waitingMeasurement: "En attente de mesure", noEcho: "Aucun écho valide" },
     txGapHelp: "Appliqué immédiatement et conservé après redémarrage. Trop bas : le poêle peut ne traiter qu'une trame sur deux.",
     logAuto: "Auto",
     logDownload: "Télécharger",
@@ -1932,7 +1933,8 @@ const I18N = {
     scanError: "Erreur lors du scan WiFi",
     apBannerTitle: "Mode Point d'Accès actif",
     apBannerDesc: "Sélectionnez votre réseau WiFi ci-dessous pour connecter Open Firenet à votre box.",
-    hopperLidBannerTitle: "Trappe du réservoir à pellets ouverte",
+    stoveWarningTitle: "Avertissement du poêle",
+    stoveWarnings: { flue_gas_flap: "Clapet des fumées ouvert", not_in_position: "Poêle pas en position", flaps_open: "Clapet anti-retour de flamme ou clapet des fumées ouvert", air_flaps_calibrating: "Étalonnage des volets d'air", low_pressure: "Dépression insuffisante", lid_or_door_open: "Trappe du réservoir ou porte ouverte", door_open: "Porte ouverte", lid_open: "Trappe du réservoir à pellets ouverte", room_sensor_lost: "Signal de la sonde d'ambiance perdu" },
     stoveErrorTitle: "Erreur du poêle",
     stoveErrorCode: "Code",
     stoveErrors: { display_communication: "Pas de communication avec l'écran tactile", overheated: "Poêle en surchauffe (limiteur de sécurité)", not_in_position: "Poêle pas en position", flue_fan: "Ventilateur de fumées défectueux", low_pressure: "Dépression insuffisante", pressure_sensor: "Capteur de pression défectueux", air_flaps: "Volets d'air défectueux", insertion_motor: "Moteur d'insertion défectueux", discharge_motor: "Moteur de la vis défectueux", flaps: "Défaut du clapet anti-retour de flamme ou du clapet des fumées", flame_sensor: "Sonde de flamme défectueuse", grate: "Grille défectueuse", lid_or_door_open: "Trappe du réservoir ou porte ouverte", door_open: "Porte ouverte", lid_open: "Trappe du réservoir ouverte", not_ignited: "Pas d'allumage", combustion_sensor: "Sonde de la chambre de combustion défectueuse", room_sensor: "Défaut de la sonde d'ambiance", no_pellets: "Réservoir de pellets vide", air_flaps_communication: "Pas de communication avec les volets d'air", insertion_motor_communication: "Pas de communication avec le moteur d'insertion", discharge_motor_communication: "Pas de communication avec le moteur de la vis", insertion_motor_blocked: "Moteur d'insertion bloqué", discharge_motor_blocked: "Moteur de la vis bloqué" },
@@ -2249,11 +2251,12 @@ const I18N = {
     extOk: "OK",
     extStopped: "Stopped",
     extNotStarted: "Not started",
-    extWaitingMeasurement: "Waiting for a measurement",
-    extNoEcho: "No valid echo",
-    hcsr04Name: "HC-SR04 Hopper Level",
-    hcsr04Fields: { empty_dist_cm: "Distance when empty", full_dist_cm: "Distance when full", alert_percent: "Low level threshold" },
     extFault: "Fault, retrying automatically",
+    extTexts: {
+      pellet_level: { name: "Pellet level sensor (VL53L0X)", tank_height_cm: "Tank height", min_distance_cm: "Distance when full", capacity_kg: "Tank capacity", low_threshold_percent: "Low level alert below", distance_cm: "Distance", level_percent: "Level", remaining_kg: "Remaining", low: "Pellet level low" },
+      hcsr04: { name: "HC-SR04 Hopper Level", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distance when empty", full_dist_cm: "Distance when full", alert_percent: "Low level threshold", distance_cm: "Distance", fill_percent: "Level", low_level: "Pellet level low" }
+    },
+    extMsg: { busy: "Disable the I2C extensions before changing the I2C pins", badPins: "SDA and SCL must be two different GPIO numbers", busInitFailed: "The I2C bus could not be started", noPins: "Set the I2C pins first", initFailed: "The sensor could not be started", invalidValue: "Invalid value", i2cNotReady: "I2C bus not ready", notFound: "Sensor not found at I2C address 0x29", taskStuck: "The previous measurement did not stop: restart the bridge", minDistance: "The distance when full must be smaller than the tank height", invalidConfig: "Invalid settings", taskStart: "The measurement could not be started", readFailed: "Reading failed or out of range", waitingMeasurement: "Waiting for a measurement", noEcho: "No valid echo" },
     txGapHelp: "Applied immediately and kept after a reboot. Too low: the stove may only process one frame out of two.",
     logAuto: "Auto",
     logDownload: "Download",
@@ -2313,7 +2316,8 @@ const I18N = {
     scanError: "Error scanning WiFi",
     apBannerTitle: "Access Point mode active",
     apBannerDesc: "Select your WiFi network below to connect Open Firenet to your router.",
-    hopperLidBannerTitle: "Pellet hopper lid open",
+    stoveWarningTitle: "Stove warning",
+    stoveWarnings: { flue_gas_flap: "Flue gas flap open", not_in_position: "Stove not in position", flaps_open: "Burn-back or flue gas flap open", air_flaps_calibrating: "Air flaps calibrating", low_pressure: "Not enough low pressure", lid_or_door_open: "Pellet lid or door open", door_open: "Door open", lid_open: "Pellet hopper lid open", room_sensor_lost: "Room sensor signal lost" },
     stoveErrorTitle: "Stove error",
     stoveErrorCode: "Code",
     stoveErrors: { display_communication: "No communication with the touch display", overheated: "Stove overheated (safety limiter)", not_in_position: "Stove not in position", flue_fan: "Flue fan defect", low_pressure: "Not enough low pressure", pressure_sensor: "Pressure sensor defect", air_flaps: "Air flaps defect", insertion_motor: "Insertion motor defect", discharge_motor: "Auger motor defect", flaps: "Burn-back or flue gas flap fault", flame_sensor: "Flame sensor defect", grate: "Grate defect", lid_or_door_open: "Pellet lid or door open", door_open: "Door open", lid_open: "Pellet lid open", not_ignited: "Not ignited", combustion_sensor: "Combustion chamber sensor defect", room_sensor: "Room sensor fault", no_pellets: "Pellet tank empty", air_flaps_communication: "No communication with the air flaps", insertion_motor_communication: "No communication with the insertion motor", discharge_motor_communication: "No communication with the auger motor", insertion_motor_blocked: "Insertion motor blocked", discharge_motor_blocked: "Auger motor blocked" },
@@ -2638,11 +2642,12 @@ const I18N = {
     "extOk": "OK",
     "extStopped": "Fermata",
     "extNotStarted": "Non avviata",
-    "extWaitingMeasurement": "In attesa di una misura",
-    "extNoEcho": "Nessun eco valido",
-    "hcsr04Name": "Livello del serbatoio (HC-SR04)",
-    "hcsr04Fields": { "empty_dist_cm": "Distanza a serbatoio vuoto", "full_dist_cm": "Distanza a serbatoio pieno", "alert_percent": "Soglia di livello basso" },
     "extFault": "Guasto, nuovo tentativo automatico",
+    "extTexts": {
+      "pellet_level": { "name": "Sensore di livello pellet (VL53L0X)", "tank_height_cm": "Altezza del serbatoio", "min_distance_cm": "Distanza a serbatoio pieno", "capacity_kg": "Capacità del serbatoio", "low_threshold_percent": "Avviso livello basso sotto", "distance_cm": "Distanza", "level_percent": "Livello", "remaining_kg": "Rimanente", "low": "Livello pellet basso" },
+      hcsr04: { name: "Livello del serbatoio (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distanza a serbatoio vuoto", full_dist_cm: "Distanza a serbatoio pieno", alert_percent: "Soglia di livello basso", distance_cm: "Distanza", fill_percent: "Livello", low_level: "Livello pellet basso" }
+    },
+    "extMsg": { "busy": "Disattiva le estensioni I2C prima di cambiare i pin I2C", "badPins": "SDA e SCL devono essere due numeri GPIO diversi", "busInitFailed": "Impossibile avviare il bus I2C", "noPins": "Imposta prima i pin I2C", "initFailed": "Impossibile avviare il sensore", "invalidValue": "Valore non valido", "i2cNotReady": "Bus I2C non pronto", "notFound": "Sensore non trovato all'indirizzo I2C 0x29", "taskStuck": "La misura precedente non si è fermata: riavvia il dongle", "minDistance": "La distanza a serbatoio pieno deve essere minore dell'altezza del serbatoio", "invalidConfig": "Impostazioni non valide", "taskStart": "Impossibile avviare la misura", "readFailed": "Lettura non riuscita o fuori portata", waitingMeasurement: "In attesa di una misura", noEcho: "Nessun eco valido" },
     "txGapHelp": "Applicato subito e mantenuto dopo il riavvio. Se troppo basso, la stufa potrebbe elaborare solo un frame su due.",
     "logAuto": "Auto",
     "logDownload": "Scarica",
@@ -2714,7 +2719,8 @@ const I18N = {
     "scanError": "Errore nella ricerca Wi-Fi",
     "apBannerTitle": "Modalità Access Point attiva",
     "apBannerDesc": "Seleziona la tua rete Wi-Fi qui sotto per connettere Open Firenet al router.",
-    "hopperLidBannerTitle": "Coperchio del serbatoio pellet aperto",
+    "stoveWarningTitle": "Avviso della stufa",
+    "stoveWarnings": { "flue_gas_flap": "Serranda fumi aperta", "not_in_position": "Stufa non in posizione", "flaps_open": "Serranda antiritorno di fiamma o serranda fumi aperta", "air_flaps_calibrating": "Calibrazione delle serrande dell'aria", "low_pressure": "Depressione insufficiente", "lid_or_door_open": "Coperchio del serbatoio o porta aperti", "door_open": "Porta aperta", "lid_open": "Coperchio del serbatoio pellet aperto", "room_sensor_lost": "Segnale del sensore ambiente perso" },
     "stoveErrorTitle": "Errore della stufa",
     "stoveErrorCode": "Codice",
     "stoveErrors": { "display_communication": "Nessuna comunicazione con il display touch", "overheated": "Stufa surriscaldata (limitatore di sicurezza)", "not_in_position": "Stufa non in posizione", "flue_fan": "Estrattore fumi difettoso", "low_pressure": "Depressione insufficiente", "pressure_sensor": "Sensore di pressione difettoso", "air_flaps": "Serrande dell'aria difettose", "insertion_motor": "Motore di inserimento difettoso", "discharge_motor": "Motore della coclea difettoso", "flaps": "Guasto della serranda antiritorno di fiamma o della serranda fumi", "flame_sensor": "Sensore di fiamma difettoso", "grate": "Griglia difettosa", "lid_or_door_open": "Coperchio del serbatoio o porta aperti", "door_open": "Porta aperta", "lid_open": "Coperchio del serbatoio aperto", "not_ignited": "Mancata accensione", "combustion_sensor": "Sensore della camera di combustione difettoso", "room_sensor": "Guasto del sensore ambiente", "no_pellets": "Serbatoio pellet vuoto", "air_flaps_communication": "Nessuna comunicazione con le serrande dell'aria", "insertion_motor_communication": "Nessuna comunicazione con il motore di inserimento", "discharge_motor_communication": "Nessuna comunicazione con il motore della coclea", "insertion_motor_blocked": "Motore di inserimento bloccato", "discharge_motor_blocked": "Motore della coclea bloccato" },
@@ -3071,11 +3077,12 @@ const I18N = {
     extOk: "OK",
     extStopped: "Gestoppt",
     extNotStarted: "Nicht gestartet",
-    extWaitingMeasurement: "Warte auf Messung",
-    extNoEcho: "Kein gültiges Echo",
-    hcsr04Name: "Füllstand des Pelletbehälters (HC-SR04)",
-    hcsr04Fields: { empty_dist_cm: "Abstand bei leerem Behälter", full_dist_cm: "Abstand bei vollem Behälter", alert_percent: "Warnschwelle für niedrigen Füllstand" },
     extFault: "Störung, automatischer neuer Versuch",
+    extTexts: {
+      pellet_level: { name: "Pellet-Füllstandssensor (VL53L0X)", tank_height_cm: "Behälterhöhe", min_distance_cm: "Abstand bei vollem Behälter", capacity_kg: "Behälterkapazität", low_threshold_percent: "Warnung bei Füllstand unter", distance_cm: "Abstand", level_percent: "Füllstand", remaining_kg: "Restmenge", low: "Pelletfüllstand niedrig" },
+      hcsr04: { name: "Füllstand des Pelletbehälters (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Abstand bei leerem Behälter", full_dist_cm: "Abstand bei vollem Behälter", alert_percent: "Warnschwelle für niedrigen Füllstand", distance_cm: "Abstand", fill_percent: "Füllstand", low_level: "Pelletfüllstand niedrig" }
+    },
+    extMsg: { busy: "Deaktivieren Sie die I2C-Erweiterungen, bevor Sie die I2C-Pins ändern", badPins: "SDA und SCL müssen zwei verschiedene GPIO-Nummern sein", busInitFailed: "Der I2C-Bus konnte nicht gestartet werden", noPins: "Zuerst die I2C-Pins einstellen", initFailed: "Der Sensor konnte nicht gestartet werden", invalidValue: "Ungültiger Wert", i2cNotReady: "I2C-Bus nicht bereit", notFound: "Sensor an I2C-Adresse 0x29 nicht gefunden", taskStuck: "Die vorherige Messung wurde nicht beendet: Dongle neu starten", minDistance: "Der Abstand bei vollem Behälter muss kleiner als die Behälterhöhe sein", invalidConfig: "Ungültige Einstellungen", taskStart: "Die Messung konnte nicht gestartet werden", readFailed: "Messung fehlgeschlagen oder außerhalb des Bereichs", waitingMeasurement: "Warte auf Messung", noEcho: "Kein gültiges Echo" },
     txGapHelp: "Sofort wirksam und nach einem Neustart erhalten. Zu niedrig: Der Ofen verarbeitet eventuell nur jeden zweiten Frame.",
     logAuto: "Auto",
     logDownload: "Herunterladen",
@@ -3135,7 +3142,8 @@ const I18N = {
     scanError: "Fehler beim WLAN-Scan",
     apBannerTitle: "Access Point Modus aktiv",
     apBannerDesc: "Wählen Sie unten Ihr WLAN aus, um Open Firenet mit Ihrem Router zu verbinden.",
-    hopperLidBannerTitle: "Pelletbehälter-Deckel offen",
+    stoveWarningTitle: "Ofenwarnung",
+    stoveWarnings: { flue_gas_flap: "Rauchgasklappe offen", not_in_position: "Ofen nicht in Position", flaps_open: "Rückbrandklappe oder Rauchgasklappe offen", air_flaps_calibrating: "Luftklappen werden kalibriert", low_pressure: "Zu wenig Unterdruck", lid_or_door_open: "Pelletbehälter-Deckel oder Tür offen", door_open: "Tür offen", lid_open: "Pelletbehälter-Deckel offen", room_sensor_lost: "Raumfühler-Signal verloren" },
     stoveErrorTitle: "Ofenfehler",
     stoveErrorCode: "Code",
     stoveErrors: { display_communication: "Keine Kommunikation mit dem Touch-Display", overheated: "Ofen überhitzt (Sicherheitsbegrenzer)", not_in_position: "Ofen nicht in Position", flue_fan: "Rauchsauger defekt", low_pressure: "Zu wenig Unterdruck", pressure_sensor: "Drucksensor defekt", air_flaps: "Luftklappen defekt", insertion_motor: "Einschubmotor defekt", discharge_motor: "Schneckenmotor defekt", flaps: "Störung Rückbrandklappe oder Rauchgasklappe", flame_sensor: "Flammfühler defekt", grate: "Rost defekt", lid_or_door_open: "Pelletbehälter-Deckel oder Tür offen", door_open: "Tür offen", lid_open: "Pelletbehälter-Deckel offen", not_ignited: "Nicht gezündet", combustion_sensor: "Brennraumfühler defekt", room_sensor: "Störung Raumfühler", no_pellets: "Pelletbehälter leer", air_flaps_communication: "Keine Kommunikation mit den Luftklappen", insertion_motor_communication: "Keine Kommunikation mit dem Einschubmotor", discharge_motor_communication: "Keine Kommunikation mit dem Schneckenmotor", insertion_motor_blocked: "Einschubmotor blockiert", discharge_motor_blocked: "Schneckenmotor blockiert" },
@@ -3452,11 +3460,12 @@ const I18N = {
     extOk: "OK",
     extStopped: "Detenida",
     extNotStarted: "No iniciada",
-    extWaitingMeasurement: "Esperando una medición",
-    extNoEcho: "Sin eco válido",
-    hcsr04Name: "Nivel del depósito (HC-SR04)",
-    hcsr04Fields: { empty_dist_cm: "Distancia con depósito vacío", full_dist_cm: "Distancia con depósito lleno", alert_percent: "Umbral de nivel bajo" },
     extFault: "Avería, nuevo intento automático",
+    extTexts: {
+      pellet_level: { name: "Sensor de nivel de pellets (VL53L0X)", tank_height_cm: "Altura del depósito", min_distance_cm: "Distancia con depósito lleno", capacity_kg: "Capacidad del depósito", low_threshold_percent: "Aviso de nivel bajo por debajo de", distance_cm: "Distancia", level_percent: "Nivel", remaining_kg: "Restante", low: "Nivel de pellets bajo" },
+      hcsr04: { name: "Nivel del depósito (HC-SR04)", trigger_pin: "GPIO TRIG", echo_pin: "GPIO ECHO", empty_dist_cm: "Distancia con depósito vacío", full_dist_cm: "Distancia con depósito lleno", alert_percent: "Umbral de nivel bajo", distance_cm: "Distancia", fill_percent: "Nivel", low_level: "Nivel de pellets bajo" }
+    },
+    extMsg: { busy: "Desactive las extensiones I2C antes de cambiar los pines I2C", badPins: "SDA y SCL deben ser dos números de GPIO distintos", busInitFailed: "No se pudo iniciar el bus I2C", noPins: "Configure primero los pines I2C", initFailed: "No se pudo iniciar el sensor", invalidValue: "Valor no válido", i2cNotReady: "Bus I2C no preparado", notFound: "Sensor no encontrado en la dirección I2C 0x29", taskStuck: "La medición anterior no se detuvo: reinicie el pincho", minDistance: "La distancia con depósito lleno debe ser menor que la altura del depósito", invalidConfig: "Ajustes no válidos", taskStart: "No se pudo iniciar la medición", readFailed: "Lectura fallida o fuera de rango", waitingMeasurement: "Esperando una medición", noEcho: "Sin eco válido" },
     txGapHelp: "Se aplica inmediatamente y se mantiene después de un reinicio. Demasiado bajo: la estufa puede procesar solo una de cada dos tramas.",
     logAuto: "Auto",
     logDownload: "Descargar",
@@ -3516,7 +3525,8 @@ const I18N = {
     scanError: "Error al buscar WiFi",
     apBannerTitle: "Modo Punto de Acceso activo",
     apBannerDesc: "Seleccione su red WiFi a continuación para conectar Open Firenet a su router.",
-    hopperLidBannerTitle: "Tapa del deposito de pellets abierta",
+    stoveWarningTitle: "Aviso de la estufa",
+    stoveWarnings: { flue_gas_flap: "Compuerta de humos abierta", not_in_position: "Estufa fuera de posición", flaps_open: "Compuerta antirretorno de llama o compuerta de humos abierta", air_flaps_calibrating: "Calibrando las aletas de aire", low_pressure: "Depresión insuficiente", lid_or_door_open: "Tapa del depósito o puerta abierta", door_open: "Puerta abierta", lid_open: "Tapa del depósito de pellets abierta", room_sensor_lost: "Señal del sensor de ambiente perdida" },
     stoveErrorTitle: "Error de la estufa",
     stoveErrorCode: "Código",
     stoveErrors: { display_communication: "Sin comunicación con la pantalla táctil", overheated: "Estufa sobrecalentada (limitador de seguridad)", not_in_position: "Estufa fuera de posición", flue_fan: "Ventilador de humos defectuoso", low_pressure: "Depresión insuficiente", pressure_sensor: "Sensor de presión defectuoso", air_flaps: "Aletas de aire defectuosas", insertion_motor: "Motor de inserción defectuoso", discharge_motor: "Motor del sinfín defectuoso", flaps: "Fallo de la compuerta antirretorno de llama o de la compuerta de humos", flame_sensor: "Sensor de llama defectuoso", grate: "Parrilla defectuosa", lid_or_door_open: "Tapa del depósito o puerta abierta", door_open: "Puerta abierta", lid_open: "Tapa del depósito de pellets abierta", not_ignited: "No se ha encendido", combustion_sensor: "Sensor de la cámara de combustión defectuoso", room_sensor: "Fallo del sensor de ambiente", no_pellets: "Depósito de pellets vacío", air_flaps_communication: "Sin comunicación con las aletas de aire", insertion_motor_communication: "Sin comunicación con el motor de inserción", discharge_motor_communication: "Sin comunicación con el motor del sinfín", insertion_motor_blocked: "Motor de inserción bloqueado", discharge_motor_blocked: "Motor del sinfín bloqueado" },
@@ -3860,7 +3870,6 @@ function applyLang() {
   if (document.getElementById('btnScan')) setLbl('btnScan', t.btnScan);
   if (document.getElementById('apBannerTitle')) document.getElementById('apBannerTitle').textContent = t.apBannerTitle;
   if (document.getElementById('apBannerDesc')) document.getElementById('apBannerDesc').textContent = t.apBannerDesc;
-  if (document.getElementById('hopperLidBannerTitle')) document.getElementById('hopperLidBannerTitle').textContent = t.hopperLidBannerTitle;
   document.getElementById('newSsid').placeholder = t.ssidPlaceholder;
   document.getElementById('newPass').placeholder = t.passPlaceholder;
   document.getElementById('btnForgetWifi').textContent = t.btnForgetWifi;
@@ -5802,7 +5811,7 @@ function renderSensors(sObj, filterText) {
         6: 'KAPO (6)', 7: 'MIRO (7)', 8: 'COMO (8)', 9: 'REVO (9)', 10: 'INTERNO (10)', 11: 'FILO (11)',
         12: 'SUMO (12)', 13: 'DOMO (13)', 14: 'CORSO (14)', 15: 'INDUO II (15)', 16: 'REVIVO (16)', 17: 'PARO (17)',
         18: 'LIVO (18)', 19: 'COMO II (19)', 20: 'REVO II (20)', 21: 'COSMO (21)', 22: 'SONO (22)',
-        23: 'DOMO BACK (23)', 24: 'PK E (24)', 25: 'SUMO MULTIAIR (25)', 26: 'CONNECT (26)', 29: 'PRIMO MULTIAIR (29)'
+        23: 'DOMO BACK (23)', 24: 'PK E (24)', 25: 'SUMO MULTIAIR (25)', 26: 'CONNECT (26)', 29: 'PRIMO MULTIAIR (29)', 30: 'PARO 2 (30)'
       };
       const mFallback = ((I18N[curLang] || I18N.en).modelFallback + ' ') + v;
       v = (v === 5 && sObj.fabNumber === 2) ? 'ANIMO PURE (5)' : (mNames[v] || mFallback);   // fabNumber 2 = ANIMO make
@@ -5859,8 +5868,29 @@ async function tick() {
     const ctrl = s.controls || {};
     const rawS = s.raw_sensors || {};
 
-    if (rawS.hopperLidClosed !== undefined) {
-      document.getElementById('hopperLidBanner').style.display = (rawS.hopperLidClosed === 0) ? 'flex' : 'none';
+    // Stove warnings: like the error code, a set of bits named from the highest one down (issue #189; the Home Assistant
+    // integration uses the same tables). Firmware 2.26 and later: the stove's own list, read in the 2.27 code, except
+    // 0x80, which a 2.29 stove sets while its flue gas flap is open (seen on a PARO). Firmware 2.25: its own two bits.
+    const warnBanner = document.getElementById('stoveWarningBanner');
+    if (warnBanner) {
+      const warnCode = stObj.warning_code || 0;
+      const wbits = s.numeric_link
+        ? [[0x2, 'lid_open'], [0x1, 'room_sensor_lost']]
+        : [[0x80, s.version_frame === 'V1' ? 'not_in_position' : 'flue_gas_flap'], [0x40, 'flaps_open'],
+          [0x20, 'air_flaps_calibrating'], [0x10, 'low_pressure'], [0x8, 'lid_or_door_open'], [0x4, 'door_open'],
+          [0x2, 'lid_open'], [0x1, 'room_sensor_lost']];
+      const wkeys = wbits.filter(([b]) => warnCode & b).map(([, k]) => k);
+      // The lid input, for a bridge or a stove that reports it without the warning.
+      if (rawS.hopperLidClosed === 0 && !wkeys.includes('lid_open') && !wkeys.includes('lid_or_door_open')) wkeys.push('lid_open');
+      const wnames = wkeys.map(k => t.stoveWarnings[k]);
+      const wrest = wbits.reduce((r, [b]) => r & ~b, warnCode);
+      if (wrest) wnames.push(t.stoveErrorCode + ' ' + warnCode);
+      if (wnames.length) {
+        document.getElementById('stoveWarningBannerTitle').textContent = t.stoveWarningTitle + ': ' + wnames.join(', ');
+        warnBanner.style.display = 'flex';
+      } else {
+        warnBanner.style.display = 'none';
+      }
     }
 
     // Stove error: the code is a set of bits, one per fault, named from the highest bit down as the stove does (issue
@@ -5980,7 +6010,7 @@ async function tick() {
       6: 'KAPO', 7: 'MIRO', 8: 'COMO', 9: 'REVO', 10: 'INTERNO', 11: 'FILO',
       12: 'SUMO', 13: 'DOMO', 14: 'CORSO', 15: 'INDUO II', 16: 'REVIVO', 17: 'PARO',
       18: 'LIVO', 19: 'COMO II', 20: 'REVO II', 21: 'COSMO', 22: 'SONO',
-      23: 'DOMO BACK', 24: 'PK E', 25: 'SUMO MULTIAIR', 26: 'CONNECT', 29: 'PRIMO MULTIAIR'
+      23: 'DOMO BACK', 24: 'PK E', 25: 'SUMO MULTIAIR', 26: 'CONNECT', 29: 'PRIMO MULTIAIR', 30: 'PARO 2'
     };
     // model is null until the stove has posted it (no more DOMO default): show plain "RIKA" meanwhile.
     const mId = stObj.model != null ? stObj.model : (rawS.model != null ? rawS.model : null);
@@ -6237,12 +6267,45 @@ async function loadExtensions() {
     renderExtensionsList();
   } catch (e) { /* ignored */ }
 }
+// The firmware's messages about the extensions are in English: the ones the page knows are shown translated.
+const EXT_MESSAGES = {
+  'waiting for measurement': 'waitingMeasurement',
+  'no valid echo': 'noEcho',
+  'Cannot start HC-SR04 measurement task': 'taskStart',
+  'Cannot allocate HC-SR04 task semaphore': 'taskStart',
+  'Disable the I2C extensions before changing the I2C pins': 'busy',
+  'Invalid I2C pin configuration (SDA and SCL must be distinct positive GPIO numbers)': 'badPins',
+  'Failed to initialize I2C bus': 'busInitFailed',
+  'Cannot enable extension: I2C bus pins not configured': 'noPins',
+  'Extension initialization failed': 'initFailed', 'VL53L0X init() failed': 'initFailed', 'Sensor init failed': 'initFailed',
+  'I2C bus not ready': 'i2cNotReady',
+  'VL53L0X not found at I2C address 0x29': 'notFound', 'Sensor not found (0x29)': 'notFound',
+  'Previous sensor task still running': 'taskStuck', 'Task stop timeout': 'taskStuck',
+  'Min distance must be smaller than tank height': 'minDistance',
+  'Invalid pellet sensor configuration': 'invalidConfig',
+  'Task start failed': 'taskStart',
+  'Read timeout or out of range': 'readFailed',
+};
+// The name of an extension, of one of its settings or of one of its values, in the page's language when known.
+function extLabel(t, id, key, fallback) {
+  const e = t.extTexts && t.extTexts[id];
+  return (e && e[key]) || fallback;
+}
+function extMessage(t, id, msg) {
+  if (!msg) return '';
+  let m = msg.startsWith('Failsafe: ') ? msg.slice(10) : msg;
+  if (m.startsWith('Invalid value for ')) {
+    const key = m.slice(18);
+    return t.extMsg.invalidValue + ': ' + extLabel(t, id, key, key);
+  }
+  const k = EXT_MESSAGES[m];
+  return k ? t.extMsg[k] : msg;
+}
 // The status shown for an extension: the usual ones translated, a fault with the extension's own message.
 function extStatusText(ext, t) {
-  if (ext.fault) return t.extFault + (ext.status ? ': ' + ext.status : '');
-  const known = { 'ok': t.extOk, 'stopped': t.extStopped, 'not started': t.extNotStarted,
-    'waiting for measurement': t.extWaitingMeasurement, 'no valid echo': t.extNoEcho };
-  return known[ext.status] || ext.status || '';
+  if (ext.fault) return t.extFault + (ext.status ? ': ' + extMessage(t, ext.id, ext.status) : '');
+  const known = { 'ok': t.extOk, 'stopped': t.extStopped, 'not started': t.extNotStarted };
+  return known[ext.status] || extMessage(t, ext.id, ext.status);
 }
 function renderExtensionsList() {
   const list = document.getElementById('extList');
@@ -6252,18 +6315,17 @@ function renderExtensionsList() {
   _extMeta.extensions.forEach(ext => {
     const box = document.createElement('div');
     box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px';
-    const name = ext.id === 'hcsr04' ? t.hcsr04Name : ext.name;
+    const name = extLabel(t, ext.id, 'name', ext.name);
     let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
       '<div><b>' + escHtml(name) + '</b> <small id="extStatus_' + escHtml(ext.id) +
       '" style="color:var(--text-dim)">(' + escHtml(extStatusText(ext, t)) + ')</small></div>' +
       '<label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-dim)">' + escHtml(t.extEnabled) +
       ' <span class="switch"><input type="checkbox" id="extEn_' + escHtml(ext.id) + '"' + (ext.enabled ? ' checked' : '') + '><span class="slider-switch"></span></span></label></div>';
     if (ext.config_fields && ext.config_fields.length) {
-      const fieldLabels = ext.id === 'hcsr04' ? t.hcsr04Fields : null;
       html += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">';
       ext.config_fields.forEach(cf => {
         const fid = 'extCfg_' + ext.id + '_' + cf.key;
-        const label = fieldLabels && Object.hasOwn(fieldLabels, cf.key) ? fieldLabels[cf.key] : cf.label;
+        const label = extLabel(t, ext.id, cf.key, cf.label);
         const unit = cf.unit ? ' (' + cf.unit + ')' : '';
         if (cf.type === 'bool') {
           html += '<label style="flex:1;min-width:140px;display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--text-dim)">' +
@@ -6300,7 +6362,7 @@ async function saveI2cPins() {
     if (r.ok) {
       if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
       loadExtensions();
-    } else if (note) { note.textContent = j.error || t.extError; note.style.color = '#ef4444'; }
+    } else if (note) { note.textContent = extMessage(t, '', j.error) || t.extError; note.style.color = '#ef4444'; }
   } catch (e) { if (note) { note.textContent = t.extError; note.style.color = '#ef4444'; } }
 }
 async function saveExtension(id) {
@@ -6322,7 +6384,8 @@ async function saveExtension(id) {
       if (note) { note.textContent = t.extSaved; note.style.color = 'var(--green)'; }
       loadExtensions();
     } else if (note) {
-      note.textContent = j.error || t.extError; note.style.color = '#ef4444';
+      note.textContent = extMessage(t, id, j.error) || t.extError; note.style.color = '#ef4444';
+      loadExtensions();
     }
   } catch (e) { if (note) { note.textContent = t.extError; note.style.color = '#ef4444'; } }
 }
@@ -6341,17 +6404,17 @@ function renderExtensionDashboard(s) {
   activeIds.forEach(id => {
     const st = exts[id];
     const meta = (_extMeta && _extMeta.extensions) ? _extMeta.extensions.find(x => x.id === id) : null;
-    const title = id === 'hcsr04' ? t.hcsr04Name : (meta ? meta.name : id);
+    const title = extLabel(t, id, 'name', meta ? meta.name : id);
     const vals = st.values || {};
     const valMeta = meta && meta.values ? meta.values : [];
     const lines = Object.keys(vals).map(k => {
       const vm = valMeta.find(x => x.key === k);
       const v = vals[k];
       if (vm?.is_binary || typeof v === 'boolean') {
-        return v === true ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(vm ? vm.label : k) + '</span>' : '';
+        return v === true ? '<span style="color:#ef4444;font-size:0.8rem">⚠️ ' + escHtml(extLabel(t, id, k, vm ? vm.label : k)) + '</span>' : '';
       }
       const unit = vm && vm.unit ? vm.unit : '';
-      const lbl = vm ? vm.label : k;
+      const lbl = extLabel(t, id, k, vm ? vm.label : k);
       const txt = v == null ? '--' : (typeof v === 'number' ? v.toFixed(1) : String(v));
       return '<div style="font-size:0.85rem">' + escHtml(lbl) + ': <b>' + escHtml(txt) + '</b>' + (unit ? ' <span class="unit">' + escHtml(unit) + '</span>' : '') + '</div>';
     }).filter(Boolean).join('');

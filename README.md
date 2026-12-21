@@ -104,7 +104,7 @@ You do not have to choose: the installer, the firmware update of the bridge's pa
 
 #### Linux
 
-**Requirements:** `arduino-cli`, `esptool`, ESP32 Arduino core 3.x
+**Requirements:** `arduino-cli`, `esptool`, ESP32 Arduino core 3.x, the `VL53L0X` library by Pololu (`arduino-cli lib install VL53L0X`; or build with `-DFIRENET_EXT_PELLET=0` to leave the pellet level sensor out)
 
 ```bash
 chmod +x flash.sh
@@ -210,6 +210,39 @@ The firmware can drive the screen of the LilyGO T-Dongle-S3 (160x80) and of the 
 
 ---
 
+## Pellet level sensor (VL53L0X)
+
+The bridge can measure the level of pellets in the hopper with a VL53L0X distance sensor (the common purple
+"VL53L0X V2" I2C breakout board, a few euros) mounted above the pellets. It is part of the release firmware and
+**off by default**. Contributed by @eisi484.
+
+**Wiring**: four wires between the breakout board and the ESP32-S3 board.
+
+| Sensor | Bridge |
+|---|---|
+| `VIN` | `3.3V` |
+| `GND` | `GND` |
+| `SDA` | any free GPIO |
+| `SCL` | any free GPIO |
+
+`GPIO1` and `XSHUT` of the sensor stay unconnected. Mount the sensor at the top of the hopper, pointing down at the
+pellets, for example in a small flat housing on the hinge of the lid.
+
+**Setting up**: in **Bridge > Extensions**, enter the two GPIO numbers of the shared I2C bus and save, then enable the
+"Pellet level sensor (VL53L0X)" and set:
+
+- **Tank height**: distance from the sensor to the bottom of the hopper (cm);
+- **Distance when full**: distance from the sensor to the pellets when the hopper is full (cm);
+- **Tank capacity**: pellets in a full hopper (kg);
+- **Low level alert below**: level (%) under which the "Pellet level low" alert is on.
+
+The sensor is read every 10 seconds (average of the last 5 readings). The page shows a card with the distance, the
+level, the pellets left and the alert. The values are in `/api/state` under `extensions.pellet_level.values`,
+described at `/api/extensions`, and are published over MQTT, with Home Assistant discovery when it is ticked. After 5
+failed readings in a row the sensor is shown as faulty and the bridge tries again later.
+
+---
+
 ## Wired Ethernet (Waveshare ESP32-S3-ETH)
 
 The onboard W5500 is supported through the ESP32 core's Ethernet/lwIP driver. Enable it explicitly;
@@ -254,7 +287,7 @@ Once connected, open **`http://open-firenet.local`** in any web browser (or use 
 
 - **Modern glassmorphism UI**: mobile-first, responsive dark theme.
 - **Language selector with flags**: 🇬🇧 English / 🇫🇷 Français / 🇮🇹 Italiano / 🇩🇪 Deutsch / 🇪🇸 Español instant toggle.
-- **Live stove status header**: operational state (Off, Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows the stove errors by name (a bit the page does not know is shown as the code), and another one shows when the pellet lid is open.
+- **Live stove status header**: operational state (Off, Standby, Ignition, Start, Regulation, Cleaning, Burnoff, Splitlog), the start / stop button, the stove model and mainboard firmware once linked, room temperature, flame temperature, Wi-Fi RSSI. A red banner at the top of the page shows the stove errors by name (a bit the page does not know is shown as the code), and an amber one shows the stove's warnings by name: pellet lid or door open, flue gas flap open, not enough low pressure... (a bit the page does not know is shown as the code).
 - **Your own layout of the Stove page**: *Customize the cards* lets you move every block (the state, each metric card, the controls) by dragging it or with arrows, make it narrower or wider, hide the metric cards, and choose 4 to 8 columns. The page is a list of lines, each with its own columns where blocks stack, so cards can sit beside the controls (which keep at least their usual width). While you arrange, the rest of the page is locked so a stray tap changes nothing. The layout is kept in your browser only: nothing is stored on the bridge.
 - **Control Deck ("Stove Controls")** with segmented navigation:
   - **🔥 Direct Controls**:
