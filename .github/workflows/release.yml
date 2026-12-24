@@ -14,11 +14,11 @@ jobs:
   release:
     name: Build, Sign & Release Firmware
     runs-on: ubuntu-latest
-    env:
-      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Run native unit tests
         run: |
@@ -26,7 +26,7 @@ jobs:
           ./test/build_and_test.sh
 
       - name: Cache Arduino packages and build cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: arduino-cache
         with:
           path: |
@@ -39,7 +39,7 @@ jobs:
             esp32-core-3.3.11-${{ runner.os }}
 
       - name: Setup Arduino CLI
-        uses: arduino/setup-arduino-cli@v2
+        uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
 
       - name: Install ESP32 Platform Core
         if: steps.arduino-cache.outputs.cache-hit != 'true'
@@ -125,13 +125,21 @@ jobs:
 
       - name: Install Minisign
         run: |
-          curl -sL https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz | tar -xz -C /tmp/
+          curl -fsSL -o /tmp/minisign.tar.gz https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
+          echo "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73  /tmp/minisign.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/minisign.tar.gz -C /tmp/
           sudo cp /tmp/minisign-linux/x86_64/minisign /usr/local/bin/minisign
           minisign -v
 
       - name: Sign Checksums with Minisign
-        if: env.MINISIGN_SECRET_KEY != ''
+        env:
+          # Only this step sees the signing key.
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         run: |
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::warning::No MINISIGN_SECRET_KEY: the checksums are not signed."
+            exit 0
+          fi
           if [[ "$MINISIGN_SECRET_KEY" != *"untrusted comment"* ]]; then
             printf "untrusted comment: minisign encrypted secret key\n%s\n" "$MINISIGN_SECRET_KEY" > /tmp/minisign.key
           else
@@ -143,7 +151,7 @@ jobs:
           echo "Minisign signature verified successfully."
 
       - name: Generate SLSA Build Attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             dist/open-firenet-factory.bin
@@ -153,7 +161,7 @@ jobs:
             dist/SHA256SUMS
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: Release ${{ github.ref_name }}
           # Created as a draft: the title and the notes are written by hand, then the release is published from
