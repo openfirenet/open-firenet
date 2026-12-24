@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- ESP32-S3 Pocket Dongle: "Dim the backlight" did nothing, the firmware cannot drive the backlight of this board. It now darkens the picture instead (0% gives a black screen; the backlight stays on). The brightness setting still has no effect on this board. (#189)
+
 ## v6.0.0 (2026-12-21)
 
 ### New

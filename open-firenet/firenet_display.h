@@ -184,7 +184,15 @@ private:
     cmdData(0x2B, {0, (uint8_t)Y_OFF, 0, (uint8_t)(Y_OFF + H - 1)});
     cmd(0x2C);
     digitalWrite(pins_.dc, HIGH); digitalWrite(pins_.cs, LOW);
-    spi_.writePixels(fb_, W * H * sizeof(uint16_t));        // swaps each pixel to high byte first
+    if (soft_ >= 100) {
+      spi_.writePixels(fb_, W * H * sizeof(uint16_t));      // swaps each pixel to high byte first
+    } else {                                                // darkened copy, a few rows at a time: fb_ stays as drawn
+      for (int y = 0; y < H; y += LINE_ROWS) {
+        int n = W * (H - y < LINE_ROWS ? H - y : LINE_ROWS);
+        for (int i = 0; i < n; i++) line_[i] = darker(fb_[y * W + i], soft_);
+        spi_.writePixels(line_, n * sizeof(uint16_t));
+      }
+    }
     digitalWrite(pins_.cs, HIGH);
     spi_.endTransaction();
   }
@@ -194,6 +202,7 @@ private:
   void pushIfChanged(uint32_t now) {
     uint32_t h = 2166136261u;                                // FNV-1a over the pixels
     for (int i = 0; i < W * H; i++) { h ^= fb_[i]; h *= 16777619u; }
+    h ^= soft_; h *= 16777619u;                              // a new dimming level is a new frame
     if (h == pushedHash_ && now - pushedAt_ < REPUSH_MS) return;
     push();
     pushedHash_ = h; pushedAt_ = now;
@@ -218,6 +227,15 @@ private:
       setBacklight(DisplayConfig::BRIGHT_DEFAULT);
     }
   }
+
+  // A pixel at `pct` percent of its brightness, for boards whose backlight the bridge cannot drive.
+  static uint16_t darker(uint16_t p, uint8_t pct) {
+    uint32_t r = ((p >> 11) & 0x1F) * pct / 100, g = ((p >> 5) & 0x3F) * pct / 100, b = (p & 0x1F) * pct / 100;
+    return (uint16_t)((r << 11) | (g << 5) | b);
+  }
+  // On a board without a backlight pin (the Pocket Dongle), dimming darkens the picture instead: `pct` of full
+  // brightness, 0 for a black screen. The backlight itself stays on.
+  void setSoftDim(uint8_t pct) { soft_ = pct > 100 ? 100 : pct; }
 
   // Backlight in percent. Active low: a higher duty is a dimmer screen. It is most of the screen's current, hence the setting.
   void setBacklight(uint8_t pct) {
@@ -511,6 +529,9 @@ private:
       bool dimmed = cf.dim && (now - lastActivity) > (uint32_t)cf.dimAfter * 1000UL;
       setTurned(cf.rotate);
       setBacklight(dimmed ? (cf.dimLevel < cf.brightness ? cf.dimLevel : cf.brightness) : cf.brightness);
+      // No backlight pin: only the dimming can be done, by darkening the picture as much as the backlight would have
+      // been lowered (the brightness setting itself has no effect on such a board).
+      if (pins_.bl < 0) setSoftDim(dimmed && cf.brightness ? (uint8_t)((uint32_t)(cf.dimLevel < cf.brightness ? cf.dimLevel : cf.brightness) * 100 / cf.brightness) : 100);
 
       // The logo stays until the stove has told its state (at most WAIT_MS after start: a bridge with no stove shows its
       // own screens then), so that no screen is drawn from half the values.
@@ -550,6 +571,9 @@ private:
   volatile bool stopReq_ = false;
   bool turned_ = false;                                     // the panel scans for the 180 degrees picture
   uint8_t pct_ = 255;                                       // backlight now, percent (255 = not set yet)
+  uint8_t soft_ = 100;                                      // picture brightness, percent, on a board without a backlight pin
+  static constexpr int LINE_ROWS = 8;
+  uint16_t line_[W * LINE_ROWS];                            // darkened rows on their way to the panel
   portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
   DisplaySnapshot snap_;
 };
