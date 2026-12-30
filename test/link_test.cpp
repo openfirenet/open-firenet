@@ -847,6 +847,39 @@ int main(){
     CH("domo: acknowledged again", l.model().version_ack);
   }
 
+  // INDUO II 2.28: in standby the full posts echoed "fla" in slot 1 while the last "flame" stayed at 198.
+  {
+    uint32_t c = 1000;
+    DongleLink l([](const uint8_t*, size_t) {}, [&]() { return c; });
+    auto rx = [&](const std::string& f) { for (char ch : f) l.onByte(ch); c += 60; l.poll(); };
+    l.debugSetStage(DongleLink::DETECT_V28);
+    l.poll();
+    rx("GET_CDCDEVICE_VERSION_FINISHED");
+    rx("POST_SENSORS=0; flame=198; mainState=1; subState=3; ");
+    const auto& m = l.model();
+    auto full = [](int temperature, const std::string& offset) {
+      std::string f = "POST_SENSORS=0; roomTemp=212; fla=" + std::to_string(temperature) + "; ";
+      for (int i = 2; i < NUM_SENSOR_LABELS; i++) {
+        f += (sensName(i) == "flameSensorOffset" ? offset : sensName(i) + "=0") + "; ";
+      }
+      return f;
+    };
+    rx(full(55, "flameSensorOffset=29"));
+    CH("2.28: a shortened flame name in a full post updates both readings",
+       m.sensors.at("flame") == 55 && m.sensors_pos[1] == 55 && !m.sensors.count("fla"));
+    rx(full(54, "flame=30"));
+    CH("2.28: an abbreviated offset cannot overwrite the chamber temperature",
+       m.sensors.at("flame") == 54 && m.sensors_pos[1] == 54 && m.sensors.at("flameSensorOffset") == 30);
+    rx("POST_SENSORS=0; roomTemp=211; fla=29; ");
+    CH("2.28: a short post has no positional meaning", m.sensors.at("roomTemp") == 211 &&
+       m.sensors.at("flame") == 54 && m.sensors_pos[1] == 54);
+    std::string reordered = full(53, "flameSensorOffset=29");
+    reordered.replace(reordered.find("debug3="), std::string::npos, "debug4=1; debug3=2; ");
+    rx(reordered);
+    CH("2.28: a reordered table still uses exact names",
+       m.sensors.at("debug4") == 1 && m.sensors.at("debug3") == 2 && m.sensors.at("flame") == 54);
+  }
+
   // Thermostat power level (record 32) on a 2.28 / 2.29: sent last, with the full frame, once the stove posted its records.
   {
     std::string w; uint32_t c = 1000;

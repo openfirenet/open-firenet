@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- The combustion chamber temperature now keeps updating as the stove cools in standby, even when an INDUO II on firmware 2.28 shortens the sensor name in its full report.
+
 ## v6.0.0 (2026-12-21)
 
 ### New
