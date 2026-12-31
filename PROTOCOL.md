@@ -167,9 +167,10 @@ command matters.
 stoves):**
 
 - A `GET_SENSORS` or `GET_CONTROLS` frame **replaces** the list of registered names; a
-  frame without names empties it. The names are therefore registered **once** after the
-  handshake (flag `0` = "send everything once"), then each cycle only sends
-  `GET_REVISION` + `TRANSFER_COMPLETED`.
+  frame without names empties it. Register names after the handshake (flag `0` =
+  "send everything once"). Routine polls need only `GET_REVISION` + `TRANSFER_COMPLETED`.
+  Open Firenet also registers sensors again when a name comes back shortened, and
+  every 10 seconds during a burn on 2.28 and later.
 - The stove prepares its data in the `GET_REVISION` handler and emits one `POST_*` per
   `TRANSFER_COMPLETED` (controls first). It only re-sends records whose value changed;
   a full refresh of all sensors comes every 30th `GET_REVISION`.
@@ -312,6 +313,13 @@ the bridge uses the registered name for each slot, accepting a nonempty prefix
 as a match. Short updates still use exact names because `fla` alone could
 also refer to `flameSensorOffset` (slot 55).
 
+The stove stores the names it receives until the next registration. If an
+ordered report contains a shortened name, or a partial report contains an
+unknown name that matches the start of a registered name, the bridge sends
+the whole sensor list again, even in standby. It waits at least 10 seconds
+between registrations for these repairs. A correct full report cancels a
+pending repair.
+
 ### USB framing — sending the large GET_SENSORS frame
 
 Registering 53 sensors makes the `GET_SENSORS` frame several hundred bytes long. The
@@ -325,6 +333,12 @@ chunk**, so every USB packet is a short packet. With that, a ~600-byte `GET_SENS
 frame is accepted intact and all 53 slots come back. This applies to any large frame.
 (The official firmware achieves the same effect by writing each field followed by a
 flush.)
+
+Open Firenet ends each sensor registration write at a field boundary (`;`
+followed by a space). The first two writes now carry `GET_SENSORS=0; roomTemp=0; `
+and `flame=0; bakeTemp=0; `. With fixed 32-byte writes, the missing `me` in
+the INDUO II reports above fell at the end of the first write. The capture
+only shows the replies, so the cause of the loss is still unknown.
 
 ### Sensor table
 

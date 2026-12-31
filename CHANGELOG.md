@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- The bridge now sends each sensor name and value together over USB. If the stove returns a shortened name, the bridge registers the names again, even in standby.
+
 ## v6.0.1 (2027-01-01)
 
 ### Fixes

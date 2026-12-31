@@ -21,6 +21,20 @@ inline bool byteAccepted(uint8_t b) {
 static const size_t DONGLE_RX_SIZE = 0x1000;   // 4096, notre rôle = dongle
 static const int    DT             = 1;        // Firenet V1: DT=1 (plain text SSID, no OTA fields)
 
+// Keep each "name=0; " together when registering sensors. Fixed 32-byte writes split
+// "flame=0; " just after the two letters missing from an INDUO II's "fla" replies.
+inline size_t usbChunkSize(const uint8_t* frame, size_t size, size_t offset) {
+  const size_t limit = 32;
+  static const char prefix[] = "GET_SENSORS=";
+  if (offset >= size) return 0;
+  if (size - offset <= limit) return size - offset;
+  if (memcmp(frame, prefix, sizeof prefix - 1) == 0) {
+    for (size_t n = limit; n > 1; --n)
+      if (frame[offset + n - 2] == ';' && frame[offset + n - 1] == ' ') return n;
+  }
+  return limit;
+}
+
 // ------------------------------------------------------------- §5 champs status
 // ordre exact sur le fil ; 't'=texte 'b'=u8 'w'=u16
 struct Field { const char* name; char type; };

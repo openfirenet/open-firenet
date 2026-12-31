@@ -407,6 +407,15 @@ int main(){
     c5+=60; l5.poll();
     CH("V1 delta frame updates roomTemp", l5.model().sensors_pos[0] == 237);
     CH("V1 delta frame keeps the other records", l5.model().sensors_pos[47] == 4354 && l5.model().sensors_pos[31] == 1);
+    for (char ch : std::string("POST_SENSORS=0; fla=55; ")) l5.onByte(ch);
+    c5 += 60; l5.poll();
+    c5 += 10000; w5.clear();
+    l5.pollSensors(); drain5();
+    CH("V1: repair a truncated name with the V1 sensor table",
+       w5.find("GET_SENSORS=0; roomTemp=0; flame=0; errMask32=0; ") == 0 && l5.model().sensors.at("flame") == 18);
+    c5 += 10000; w5.clear();
+    l5.pollSensors(); drain5();
+    CH("V1: one repair per bad echo", w5.find("GET_SENSORS") == std::string::npos);
 
     // 2b) V1 controls: the names are registered once (GET_CONTROLS=0; name=0; ...), the stove then posts them all and later only the changes
     w5.clear();
@@ -850,30 +859,51 @@ int main(){
   // INDUO II 2.28: in standby the full posts echoed "fla" in slot 1 while the last "flame" stayed at 198.
   {
     uint32_t c = 1000;
-    DongleLink l([](const uint8_t*, size_t) {}, [&]() { return c; });
+    std::string wire;
+    DongleLink l([&](const uint8_t* d, size_t n) { wire.append((const char*)d, n); }, [&]() { return c; });
     auto rx = [&](const std::string& f) { for (char ch : f) l.onByte(ch); c += 60; l.poll(); };
+    auto drain = [&]() { for (int i = 0; i < 64 && !l.txIdle(); i++) { c += DongleLink::TX_GAP_MS; l.poll(); } };
+    std::vector<std::string> labels;
+    for (int i = 0; i < NUM_SENSOR_LABELS; ++i) labels.push_back(sensName(i));
     l.debugSetStage(DongleLink::DETECT_V28);
     l.poll();
     rx("GET_CDCDEVICE_VERSION_FINISHED");
+    l.pollSensors(labels); drain();
     rx("POST_SENSORS=0; flame=198; mainState=1; subState=3; ");
     const auto& m = l.model();
-    auto full = [](int temperature, const std::string& offset) {
-      std::string f = "POST_SENSORS=0; roomTemp=212; fla=" + std::to_string(temperature) + "; ";
+    auto full = [](const std::string& flame, const std::string& offset) {
+      std::string f = "POST_SENSORS=0; roomTemp=212; " + flame + "; ";
       for (int i = 2; i < NUM_SENSOR_LABELS; i++) {
         f += (sensName(i) == "flameSensorOffset" ? offset : sensName(i) + "=0") + "; ";
       }
       return f;
     };
-    rx(full(55, "flameSensorOffset=29"));
+    c += 10000;
+    CH("2.28: an exact name needs no standby refresh", !l.sensorRefreshDue(false) && l.sensorRefreshDue(true));
+    rx(full("fla=55", "flameSensorOffset=29"));
     CH("2.28: a shortened flame name in a full post updates both readings",
        m.sensors.at("flame") == 55 && m.sensors_pos[1] == 55 && !m.sensors.count("fla"));
-    rx(full(54, "flame=30"));
+    CH("2.28: repair due even in standby", l.domoSensorsRegistered() && l.sensorRefreshDue(false));
+    wire.clear();
+    const uint32_t repairTime = c;
+    l.pollSensors(labels); drain();
+    CH("2.28: repair sends all sensor names and no controls",
+       wire.find("GET_SENSORS=0; roomTemp=0; flame=0; bakeTemp=0; ") == 0 &&
+       wire.find("debug4=0; GET_REVISION=") != std::string::npos && wire.find("GET_CONTROLS") == std::string::npos);
+    rx(full("flame=54", "flame=30"));
     CH("2.28: an abbreviated offset cannot overwrite the chamber temperature",
        m.sensors.at("flame") == 54 && m.sensors_pos[1] == 54 && m.sensors.at("flameSensorOffset") == 30);
+    c = repairTime + 9999;
+    CH("2.28: repeated bad echoes are rate limited", !l.sensorRefreshDue(false));
+    c++;
+    CH("2.28: a second bad echo needs another repair", l.sensorRefreshDue(false));
+    rx(full("flame=54", "flameSensorOffset=29"));
+    rx("POST_SENSORS=0; unknownSensor=1; ");
+    CH("2.28: a correct table clears the repair and an unrelated name leaves it clear", !l.sensorRefreshDue(false));
     rx("POST_SENSORS=0; roomTemp=211; fla=29; ");
-    CH("2.28: a short post has no positional meaning", m.sensors.at("roomTemp") == 211 &&
+    CH("2.28: a short post requests repair without guessing the slot", l.sensorRefreshDue(false) && m.sensors.at("roomTemp") == 211 &&
        m.sensors.at("flame") == 54 && m.sensors_pos[1] == 54);
-    std::string reordered = full(53, "flameSensorOffset=29");
+    std::string reordered = full("fla=53", "flameSensorOffset=29");
     reordered.replace(reordered.find("debug3="), std::string::npos, "debug4=1; debug3=2; ");
     rx(reordered);
     CH("2.28: a reordered table still uses exact names",

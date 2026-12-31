@@ -13,6 +13,27 @@ int main(){
   for(uint8_t b : {0x16,0x00,0x01,0x7F,0x80,0xFF}) CHECK("4.1","rejet",!byteAccepted(b));
   for(uint8_t b : {0x02,0x03,0x06,0x09,0x0A,0x0D,0x15,0x20,0x33,0x7E}) CHECK("4.1","accept",byteAccepted(b));
 
+  // Both sensor tables must fit the short USB writes without splitting a field.
+  for (int generation : {1, 2}) {
+    std::string frame = "GET_SENSORS=0; ";
+    int count = generation == 2 ? 87 : 88;
+    for (int i = 0; i < count; ++i) frame += sensName(i, generation) + "=0; ";
+    auto data = reinterpret_cast<const uint8_t*>(frame.data());
+    CHECK("USB", "first write ends before flame", frame.substr(0, usbChunkSize(data, frame.size(), 0)) ==
+          "GET_SENSORS=0; roomTemp=0; ");
+    std::string sent;
+    while (sent.size() < frame.size()) {
+      size_t n = usbChunkSize(data, frame.size(), sent.size());
+      if (n < 2 || n > 32 || n > frame.size() - sent.size()) break;
+      sent.append(frame, sent.size(), n);
+      if (sent.compare(sent.size() - 2, 2, "; ") != 0) break;
+    }
+    CHECK("USB", "every registration field sent intact", sent == frame);
+  }
+  const std::string control = "GET_CONTROLS=1; revision=0; onOff=1; ";
+  CHECK("USB", "other frames keep their chunk size",
+        usbChunkSize(reinterpret_cast<const uint8_t*>(control.data()), control.size(), 0) == 32);
+
   // §5.3 codec hexa
   CHECK("5.3","maj", hexEncode(std::string(1,(char)0xAB))=="AB");
   CHECK("5.3","aller-retour", hexDecode(hexEncode("MonSSID"))=="MonSSID");
