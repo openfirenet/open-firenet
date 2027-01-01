@@ -1032,10 +1032,25 @@ private:
     }
     return n;
   }
+  // An INDUO II 2.28 echoed "fla" for "flame" on every standby refresh. A prefix alone is ambiguous
+  // ("flameSensorOffset" starts the same way). Only use positions if all 88 labels match in order.
+  static bool orderedSensorList(const std::string& body) {
+    size_t i = 0;
+    for (const char* label : SENSOR_LABELS) {
+      i = body.find_first_not_of(" \r\n\t", i);
+      size_t eq = body.find('=', i);
+      if (eq == std::string::npos || eq == i || strncmp(body.data() + i, label, eq - i) != 0) return false;
+      size_t end = body.find(';', eq + 1);
+      if (end == std::string::npos) return false;
+      i = end + 1;
+    }
+    return body.find('=', i) == std::string::npos;
+  }
   // DOMO / 2.28 POST_SENSORS: "name=value; " pairs stored by name, and at the DOMO index of the name in sensors_pos
   // (a name the bridge does not know is kept by name only). Returns the number of named pairs of this frame; once
   // the frames of one post hold DOMO_FULL_LIST known names, the registration is complete.
   int parseNamedInPlace(const std::string& body) {
+    const bool ordered = orderedSensorList(body);
     int named = 0;
     size_t i = 0;
     while (i < body.size()) {
@@ -1043,12 +1058,12 @@ private:
       std::string item = body.substr(i, sc - i);
       size_t eq = item.find('=');
       if (eq != std::string::npos) {
-        std::string name = trim(item.substr(0, eq));
+        std::string name = ordered ? SENSOR_LABELS[named] : trim(item.substr(0, eq));
         if (!name.empty()) {
           long v = strtol(trim(item.substr(eq + 1)).c_str(), nullptr, 10);
+          int idx = ordered ? named : sensIndexByName(name);
           model_.sensors[name] = v;
           named++;
-          int idx = sensIndexByName(name);
           if (idx >= 0 && idx < 128) {
             if ((int)model_.sensors_pos.size() <= idx) model_.sensors_pos.resize(idx + 1, 0);
             model_.sensors_pos[idx] = v;

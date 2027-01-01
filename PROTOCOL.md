@@ -305,6 +305,13 @@ Consequences:
 A nameless / near-empty `GET_SENSORS` therefore returns just slot 0 (room temperature).
 That is a registration artefact, not a limitation of the stove.
 
+On an INDUO II with firmware 2.28, 23 consecutive full reports in standby
+returned `fla` in slot 1 as the chamber cooled from 64 to 54 °C. The bridge
+still held 198 °C under `flame`. When all 88 names match their slots in order,
+the bridge uses the registered name for each slot, accepting a nonempty prefix
+as a match. Short updates still use exact names because `fla` alone could
+also refer to `flameSensorOffset` (slot 55).
+
 ### USB framing — sending the large GET_SENSORS frame
 
 Registering 53 sensors makes the `GET_SENSORS` frame several hundred bytes long. The
