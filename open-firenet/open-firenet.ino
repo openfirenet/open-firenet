@@ -2580,8 +2580,11 @@ void loop() {
   // (POST_CDCDEVICE_STATUS à chaque cycle). Si plus AUCUN octet reçu pendant
   // RX_TIMEOUT_MS alors qu'on émet toujours, le lien est figé -> on redémarre
   // pour forcer la ré-énumération USB et un nouveau handshake.
+  // A stove on firmware 2.25 or older never acknowledges a version: there, v0_linked says that it answered the numeric reads,
+  // which are sent four times a second (issue #199). It is false again after the restart, so a stove that stays silent does
+  // not make the bridge restart in a loop.
   static const uint32_t RX_TIMEOUT_MS = 60000;
-  if (g_link->model().version_ack &&
+  if ((g_link->model().version_ack || g_link->model().v0_linked) &&
       (millis() - g_link->model().last_rx_ms) > RX_TIMEOUT_MS) {
     DBG.printf("[wd] aucun RX depuis %lus -> ESP.restart()\n", RX_TIMEOUT_MS / 1000);
     delay(50); restartBecause(NOTE_STOVE_SILENT);

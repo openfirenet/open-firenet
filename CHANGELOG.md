@@ -4,6 +4,7 @@
 
 ### Fixes
 - The combustion chamber temperature now keeps updating as the stove cools in standby, even when an INDUO II on firmware 2.28 shortens the sensor name in its full report.
+- Stoves with firmware 2.25 and older: when the stove stopped answering, the page and the API kept showing the last values until the bridge was restarted by hand. The bridge now restarts by itself after one minute without an answer, as it already did with the other firmware versions. (#199)
 
 ## v6.0.0 (2026-12-21)
 
