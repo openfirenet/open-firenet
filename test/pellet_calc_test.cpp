@@ -2,6 +2,7 @@
 #include "pellet_calc.h"
 #include <iostream>
 #include <cmath>
+#include <limits>
 
 using namespace firenet::pellet;
 
@@ -35,6 +36,36 @@ int main() {
     PelletConfig invalidLow = cfg;
     invalidLow.low_threshold_percent = 105.0f;
     CH("config: low_threshold > 100 is invalid", !invalidLow.isValid());
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    PelletConfig nanHeight = cfg;
+    nanHeight.tank_height_cm = nan;
+    CH("config: NaN tank_height is invalid", !nanHeight.isValid());
+
+    PelletConfig nanMin = cfg;
+    nanMin.min_distance_cm = nan;
+    CH("config: NaN min_distance is invalid", !nanMin.isValid());
+
+    PelletConfig infCap = cfg;
+    infCap.capacity_kg = inf;
+    CH("config: Inf capacity is invalid", !infCap.isValid());
+
+    PelletConfig nanLow = cfg;
+    nanLow.low_threshold_percent = nan;
+    CH("config: NaN low_threshold is invalid", !nanLow.isValid());
+  }
+
+  // --- 1b. Raw VL53L0X distance validation
+  {
+    CH("raw mm: 0 is invalid", !isValidDistanceMm(0, false));
+    CH("raw mm: 1 is valid", isValidDistanceMm(1, false));
+    CH("raw mm: 492 is valid", isValidDistanceMm(492, false));
+    CH("raw mm: 2000 is valid", isValidDistanceMm(2000, false));
+    CH("raw mm: 2001 is invalid", !isValidDistanceMm(2001, false));
+    CH("raw mm: 8190 is invalid", !isValidDistanceMm(8190, false));
+    CH("raw mm: 65535 is invalid", !isValidDistanceMm(65535, false));
+    CH("raw mm: timeout is invalid", !isValidDistanceMm(492, true));
   }
 
   // --- 2. Reference calculation: 49.2 cm -> 29.9% -> 13 kg

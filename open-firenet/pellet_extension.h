@@ -247,8 +247,7 @@ class PelletExtension : public Extension {
       timeout = sensor_.timeoutOccurred();
     }
 
-    bool invalid = timeout || dist_mm >= 8190 || dist_mm == 65535 || dist_mm > 2000;
-    if (invalid) {
+    if (!pellet::isValidDistanceMm(dist_mm, timeout)) {
       handleError("Read timeout or out of range");
       return;
     }
@@ -273,6 +272,7 @@ class PelletExtension : public Extension {
     error_count_++;
     std::lock_guard<std::mutex> lk(state_mx_);
     if (error_count_ >= 5) {
+      filter_.clear();
       pending_healthy_ = false;
       pending_status_ = std::string("Failsafe: ") + reason;
       for (auto& v : pending_values_) v.valid = false;
