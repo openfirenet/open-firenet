@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <deque>
 
@@ -12,6 +13,10 @@ struct PelletConfig {
   float low_threshold_percent = 20.0f;
 
   bool isValid() const {
+    if (!std::isfinite(tank_height_cm) || !std::isfinite(min_distance_cm) ||
+        !std::isfinite(capacity_kg) || !std::isfinite(low_threshold_percent)) {
+      return false;
+    }
     if (tank_height_cm <= 0.0f) return false;
     if (min_distance_cm < 0.0f || min_distance_cm >= tank_height_cm) return false;
     if (capacity_kg <= 0.0f) return false;
@@ -28,6 +33,12 @@ struct PelletResult {
   float remaining_kg = 0.0f;
   bool low = false;
 };
+
+// Validate a raw VL53L0X reading in millimeters (rejects timeouts, 0 mm glitches,
+// values above the 200 cm max tank height, and out-of-range markers 8190/65535).
+inline bool isValidDistanceMm(uint16_t dist_mm, bool timeout) {
+  return !timeout && dist_mm > 0 && dist_mm <= 2000;
+}
 
 // Pure calculation function without hardware dependencies.
 inline PelletResult calculatePelletLevel(float distance_cm, const PelletConfig& cfg) {
