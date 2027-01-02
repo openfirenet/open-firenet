@@ -170,7 +170,7 @@ public:
   // pushStatus() sends it the DOMO format (GET_CDCDEVICE_STATUS header, hex ssid, protocol "3", 3 more update
   // fields), although its version frame says DT=1.
   int dt() const { return model_.version_profile == DETECT_V1 ? 1 : 3; }
-  // FIRENET dialect (status header, plain ssid, protocol "1", names registered once): 2.26 / 2.27 only.
+  // FIRENET dialect (status header, plain ssid, protocol "1"): 2.26 / 2.27 only.
   bool induoDialect() const { return model_.version_profile == DETECT_V1; }
 
   // Advances to the next family after STAGE_TIMEOUT_MS of silence on the current one. Time-based rather than a
@@ -286,29 +286,33 @@ public:
   }
   void pushStatusIfDue() { if (statusDue()) pushStatus(); }
 
+  // A shortened name persists until the next registration. Reuse the normal 10 s burn interval
+  // for repairs in standby so that repeated bad echoes leave time for status and control polls.
+  bool sensorRefreshDue(bool burning) const {
+    return (burning || refresh_sensor_names_) && now_() - last_sensor_registration_ms_ >= 10000;
+  }
+
   // Reads the sensors. V1 (INDUO 2.27): the stove keeps the names of the last GET_SENSORS frame as the labels of
   // its records 0..N-1 and echoes them in POST_SENSORS ("name=value; "); a GET_SENSORS frame WITHOUT names resets
-  // that list to empty (disassembly of the 2.27 handler, 0x8004ccfc). So the list is registered once (flag 0 =
-  // "refresh all": every registered record is sent) and afterwards only GET_REVISION + TRANSFER_COMPLETED are
-  // sent: the stove prepares its data in the GET_REVISION handler and emits it in the TRANSFER_COMPLETED one
-  // (one POST per TRANSFER_COMPLETED, controls first); it re-sends a record only when its value changed.
+  // that list to empty (disassembly of the 2.27 handler, 0x8004ccfc). Register at startup and on shortened echoes
+  // with flag 0 to refresh all records. For routine polls GET_REVISION prepares the changed records and each
+  // TRANSFER_COMPLETED emits one POST, controls first.
   void pollSensors(const std::vector<std::string>& names = {}) {
-    if (induoDialect()) {
-      if (!v1_sensors_registered_) registerV1Sensors();
-      sendRevision();
-      transferCompleted();
-      transferCompleted();
-    } else {
-      sendTable("GET_SENSORS", names, 0);
-      sendRevision();                       // déclenche la sélection (§8.3)
-      transferCompleted();                  // -> POST_CONTROLS si en attente
-      transferCompleted();                  // -> POST_SENSORS
+    const bool v1 = induoDialect();
+    if (!v1 || !v1_sensors_registered_ || sensorRefreshDue(false)) {
+      if (v1) registerV1Sensors();
+      else sendTable("GET_SENSORS", names, 0);
+      last_sensor_registration_ms_ = now_();
+      refresh_sensor_names_ = false;
     }
+    sendRevision();
+    transferCompleted();
+    transferCompleted();
   }
   // V1: the PRIO 2 records arrive by themselves at every 30th GET_REVISION (all registered records are then
   // refreshed). Sending "GET_SENSORS=2;" would only empty the registered list, so nothing is sent here.
   void pollPrio2Sensors() {}
-  // Registers the sensor names once: V1 (2.27) positions under the DOMO-shifted labels (V1_SENSOR_COUNT, shift
+  // Registers the sensor names: V1 (2.27) positions under the DOMO-shifted labels (V1_SENSOR_COUNT, shift
   // via sensName(p,2)); a detected 2.28 under the unshifted DOMO labels directly (V28_SENSOR_COUNT, sensName(p,0)).
   void registerV1Sensors() {
     bool v1 = model_.version_profile == DETECT_V1;
@@ -1026,20 +1030,30 @@ private:
           pos[idx] = v;
           store[name] = v;
           n++;
+        } else if (indexByName == sensIndexByName && isSensorPrefix(name)) {
+          refresh_sensor_names_ = true;
         }
       }
       i = sc + 1;
     }
     return n;
   }
+  // Only for unrecognised names. An exact label such as "flame" can itself prefix another label.
+  static bool isSensorPrefix(const std::string& name) {
+    if (name.empty()) return false;
+    for (const char* label : SENSOR_LABELS)
+      if (strncmp(label, name.c_str(), name.size()) == 0) return true;
+    return false;
+  }
   // An INDUO II 2.28 echoed "fla" for "flame" on every standby refresh. A prefix alone is ambiguous
   // ("flameSensorOffset" starts the same way). Only use positions if all 88 labels match in order.
-  static bool orderedSensorList(const std::string& body) {
+  static bool orderedSensorList(const std::string& body, bool& shortened) {
     size_t i = 0;
     for (const char* label : SENSOR_LABELS) {
       i = body.find_first_not_of(" \r\n\t", i);
       size_t eq = body.find('=', i);
       if (eq == std::string::npos || eq == i || strncmp(body.data() + i, label, eq - i) != 0) return false;
+      if (label[eq - i] != '\0') shortened = true;
       size_t end = body.find(';', eq + 1);
       if (end == std::string::npos) return false;
       i = end + 1;
@@ -1050,7 +1064,9 @@ private:
   // (a name the bridge does not know is kept by name only). Returns the number of named pairs of this frame; once
   // the frames of one post hold DOMO_FULL_LIST known names, the registration is complete.
   int parseNamedInPlace(const std::string& body) {
-    const bool ordered = orderedSensorList(body);
+    bool shortened = false;
+    const bool ordered = orderedSensorList(body, shortened);
+    if (ordered) refresh_sensor_names_ = shortened;
     int named = 0;
     size_t i = 0;
     while (i < body.size()) {
@@ -1062,6 +1078,7 @@ private:
         if (!name.empty()) {
           long v = strtol(trim(item.substr(eq + 1)).c_str(), nullptr, 10);
           int idx = ordered ? named : sensIndexByName(name);
+          if (idx < 0 && isSensorPrefix(name)) refresh_sensor_names_ = true;
           model_.sensors[name] = v;
           named++;
           if (idx >= 0 && idx < 128) {
@@ -1083,6 +1100,8 @@ private:
   }
 
   TxFn tx_; NowFn now_;
+  bool refresh_sensor_names_ = false;
+  uint32_t last_sensor_registration_ms_ = 0;
   bool v1_sensors_registered_ = false;      // names of GET_SENSORS sent since the last version handshake
   bool v1_controls_registered_ = false;     // names of GET_CONTROLS sent since the last version handshake or command
   bool status_pushed_ = false;              // a status was pushed since the last version handshake

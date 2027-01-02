@@ -207,7 +207,7 @@ static void txToStove(const uint8_t* d, size_t n) {
   }
   size_t off = 0;
   while (off < n) {
-    size_t chunk = min((size_t)32, n - off);
+    size_t chunk = firenet::usbChunkSize(d, n, off);
     uint32_t start = millis();
     while (tud_cdc_n_write_available(0) < chunk && (millis() - start) < 200) {
       delay(1);
@@ -2612,7 +2612,7 @@ void loop() {
     if (WiFi.status() == WL_CONNECTED) g_link->setRssi(WiFi.RSSI());  // RSSI réel (§7.4)
 
     if (g_link->induoDialect()) {
-      // Firmware 2.26/2.27 (V1): names registered once, status every ~20s. A detected 2.28 runs the DOMO loop
+      // Firmware 2.26/2.27 (V1): status every ~20s. A detected 2.28 runs the DOMO loop
       // below, the one a real LIVO 2.28 works with (see induoDialect()).
       static uint32_t v1Cycle = 0;
       v1Cycle++;
@@ -2631,21 +2631,19 @@ void loop() {
       // handshake: a DOMO that reset its link has empty name tables and posts nothing until they come again.
       // The stove posts 8 sensors at every cycle and all the others only every 30 cycles (about a minute); while it
       // burns, the full list is asked for every 10 s (a GET_SENSORS frame restarts that count), so that the flame
-      // temperature, the fans and the auger follow the ignition and the burn-off.
-      static uint32_t lastFullList = 0;
+      // temperature, the fans and the auger follow the ignition and the burn-off. A shortened sensor name
+      // also triggers a refresh in standby.
       const auto& lm = g_link->model();
       const char* bName; const char* bLabel; bool burning;
       mainStateNames(sensorValue(lm, "mainState", 1), sensorValue(lm, "subState", 0), sensorValue(lm, "flame", 0), bName, bLabel, burning);
       if (!g_link->domoSensorsRegistered()) {
         // Phase 1 : enregistrer la table complète des capteurs dans le poêle
         g_link->pollSensors(SENSOR_NAMES);
-        lastFullList = millis();
       } else if (!g_link->domoControlsRegistered()) {
         // Phase 2 : enregistrer la table des controls
         g_link->pollControls(CONTROL_NAMES);
-      } else if (burning && millis() - lastFullList >= 10000) {
+      } else if (g_link->sensorRefreshDue(burning)) {
         g_link->pollSensors(SENSOR_NAMES);
-        lastFullList = millis();
       } else {
         // Phase 3 : routine d'interrogation cadencée
         g_link->pushStatusIfDue();   // the Wi-Fi status shown on the stove panel (issue #176)
